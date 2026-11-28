@@ -177,6 +177,25 @@ def test_3mf_per_body_and_a_chosen_body(tmp_path):
         select_bodies(bodies, ["nope"])
 
 
+def test_step_of_one_chosen_plain_body_holds_only_that_body(tmp_path):
+    _, bodies = bodies_of(CASE)  # no settings, so neither body has a name or colour
+    part, _ = bodies_of(CASE)
+    write_step(part, tmp_path / "lid.step", select_bodies(bodies, ["lid"]))
+    write_step(part, tmp_path / "all.step", bodies)
+    from build123d import import_step
+
+    lid = next(body for body in bodies if body["id"] == "lid")
+    assert import_step(tmp_path / "lid.step").volume == pytest.approx(lid["shape"].volume)
+    assert import_step(tmp_path / "all.step").volume == pytest.approx(part.volume)
+
+
+def test_a_bodies_filter_that_is_not_a_list_of_strings_is_refused():
+    _, bodies = bodies_of(CASE, SETTINGS)
+    for wanted in ("Lid", ["Lid", 3], {"Lid": 1}):
+        with pytest.raises(ExportError, match="must be a list"):
+            select_bodies(bodies, wanted)
+
+
 def test_3mf_per_group(tmp_path):
     third = [
         {"id": "ts", "type": "sketch", "plane": "XY", "circle": {"radius": 2, "center": [-30, 0]}},
@@ -196,6 +215,9 @@ def test_3mf_per_group(tmp_path):
     assert [body["id"] for body in select_bodies(bodies, ["Shell"])] == ["case", "lid"]
     with pytest.raises(ExportError, match="split"):
         write_3mf_dir(bodies, tmp_path, "colour")
+    _, ungrouped = bodies_of(CASE, SETTINGS)
+    with pytest.raises(ExportError, match="no body is in a group"):
+        write_3mf_dir(ungrouped, tmp_path, "group")
 
 
 def test_per_body_files_never_share_a_name(tmp_path):

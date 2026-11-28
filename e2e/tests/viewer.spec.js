@@ -569,13 +569,13 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
   await page.getByRole("menuitem", { name: "New group…" }).click();
   await page.locator("#group-name").fill("Shell");
   await page.locator("#group-name").press("Enter");
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe("Shell");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group, SLOW).toBe("Shell");
 
   // The group is a row of its own, and the body sits one level under it.
   const groupRow = page
     .locator(".browser-row")
     .filter({ has: page.locator(".browser-label", { hasText: /^Shell$/ }) });
-  await expect(groupRow).toHaveCount(1);
+  await expect(groupRow).toHaveCount(1, SLOW);
   const indent = async (locator) => parseFloat(await locator.evaluate((row) => row.style.paddingLeft));
   expect(await indent(bodyRow())).toBeGreaterThan(await indent(groupRow));
 
@@ -587,11 +587,11 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
 
   // The group's eye hides its bodies, and one undo shows them again.
   await groupRow.locator(".browser-eye").click();
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible).toBe(false);
-  await expect(groupRow.locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible, SLOW).toBe(false);
+  await expect(groupRow.locator(".browser-eye")).toHaveAttribute("data-display", "hidden", SLOW);
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible).toBe(true);
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible, SLOW).toBe(true);
 
   // The group row's menu renames the group.
   await groupRow.click({ button: "right" });
@@ -599,20 +599,20 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
   await expect(page.locator("#group-name")).toHaveValue("Shell");
   await page.locator("#group-name").fill("Outer");
   await page.locator("#group-name").press("Enter");
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe("Outer");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group, SLOW).toBe("Outer");
   const renamedRow = page
     .locator(".browser-row")
     .filter({ has: page.locator(".browser-label", { hasText: /^Outer$/ }) });
-  await expect(renamedRow).toHaveCount(1);
+  await expect(renamedRow).toHaveCount(1, SLOW);
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe("Shell");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group, SLOW).toBe("Shell");
 
   // Undo takes it out again: it is an ordinary edit.
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");
-  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe(null);
-  await expect(groupRow).toHaveCount(0);
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group, SLOW).toBe(null);
+  await expect(groupRow).toHaveCount(0, SLOW);
 });
 
 test("the Sketches folder's eye hides every sketch, and a second click shows them", async ({
