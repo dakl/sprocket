@@ -12,8 +12,11 @@ UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"]
 // The first document controller made becomes the shared one.
 _ = SprocketDocumentController()
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.mainMenu = MainMenu.make()
-app.run()
+// Top-level code runs on the main thread.
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.mainMenu = MainMenu.make()
+    app.run()
+}

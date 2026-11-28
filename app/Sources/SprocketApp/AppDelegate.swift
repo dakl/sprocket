@@ -1,9 +1,11 @@
 import AppKit
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let openDocumentsKey = "openDocuments"
-    /// Launched on one named file (a test run, a throwaway part). Quitting it
-    /// then leaves the list of documents to reopen as it was.
+    /// Launched on one named file (a test run, a throwaway part).
+    ///
+    /// Quitting it then leaves the list of documents to reopen as it was.
     private var launchedOnNamedFile = false
 
     // A plain `swift run` binary has no app bundle, so macOS never grants it a
@@ -55,10 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Startup
 
-    /// A `.sprocket` path on the command line (`swift run SprocketApp part.sprocket`),
-    /// else SPROCKET_DOCUMENT, which lets a throwaway part be edited without risking
-    /// the one in examples/, else whatever was open at the last quit. Only a
-    /// `.sprocket` argument counts, because macOS adds flags such as
+    /// A `.sprocket` path on the command line (`swift run SprocketApp part.sprocket`), else
+    /// SPROCKET_DOCUMENT, which lets a throwaway part be edited without risking the one in
+    /// examples/, else whatever was open at the last quit.
+    ///
+    /// Only a `.sprocket` argument counts, because macOS adds flags such as
     /// `-NSDocumentRevisionsDebugMode`.
     private func startupDocuments() -> [URL] {
         if let path = CommandLine.arguments.dropFirst().first(where: { $0.hasSuffix(".sprocket") })
@@ -77,9 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Recovery files whose process is gone are edits a crash kept from being
-    /// saved. Offers them back, each in its own window, still unsaved. Returns
-    /// the files reopened that way, so startup does not open them twice.
+    /// Recovery files whose process is gone are edits a crash kept from being saved.
+    ///
+    /// Offers them back, each in its own window, still unsaved. Returns the files reopened that
+    /// way, so startup does not open them twice.
     private func offerRecovery() -> [URL] {
         let manager = FileManager.default
         let orphans = Recovery.orphans(in: AppPaths.recoveryDir)

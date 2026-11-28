@@ -15,7 +15,8 @@ final class ViewerWebView: NSObject, WKScriptMessageHandler {
     let webView: WKWebView
     private let engine: EngineDaemon
     private let onExport: (String) -> Void
-    private var settingsObserver: NSObjectProtocol?
+    // Set once on the main thread; deinit, which is nonisolated, reads it when nothing else can.
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private let debugScript: WKUserScript
 
     init(engine: EngineDaemon, dataDir: URL, onExport: @escaping (String) -> Void) {
@@ -63,13 +64,15 @@ final class ViewerWebView: NSObject, WKScriptMessageHandler {
         bindEngine()
         installUserScripts()
         watchSettings()
-        webView.load(
-            URLRequest(url: URL(string: "\(ViewerSchemeHandler.scheme)://viewer/index.html")!))
+        guard let index = URL(string: "\(ViewerSchemeHandler.scheme)://viewer/index.html") else {
+            preconditionFailure("the viewer's URL does not parse")
+        }
+        webView.load(URLRequest(url: index))
     }
 
-    /// Any client's edit, the viewer's own or an agent's, arrives here as a
-    /// revision. The viewer refetches the files in place, which keeps the
-    /// camera where the user left it.
+    /// Any client's edit, the viewer's own or an agent's, arrives here as a revision.
+    ///
+    /// The viewer refetches the files in place, which keeps the camera where the user left it.
     private func bindEngine() {
         engine.onDocumentChanged = { [weak self] revision, opened, viewerError, json in
             let errorLiteral = viewerError.map { Self.literal($0) } ?? "null"
@@ -131,9 +134,10 @@ final class ViewerWebView: NSObject, WKScriptMessageHandler {
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
     }
 
-    /// The debug script, and the settings as window.__sprocketSettings. A user
-    /// script's source is fixed once added, so a settings change installs them
-    /// again: a reload of the page then reads the new values.
+    /// The debug script, and the settings as window.__sprocketSettings.
+    ///
+    /// A user script's source is fixed once added, so a settings change installs them again: a
+    /// reload of the page then reads the new values.
     private func installUserScripts() {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
@@ -145,18 +149,22 @@ final class ViewerWebView: NSObject, WKScriptMessageHandler {
         )
     }
 
-    /// The open page gets a change through window.__applySettings. UserDefaults
-    /// posts this for any default that changes, not only settings, and sending
-    /// the same settings again is harmless.
+    /// The open page gets a change through window.__applySettings.
+    ///
+    /// UserDefaults posts this for any default that changes, not only settings, and sending the
+    /// same settings again is harmless.
     private func watchSettings() {
         settingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            installUserScripts()
-            run(
-                "window.__applySettings && window.__applySettings(\(AppSettings.viewerJSON()));",
-                "applySettings")
+            // Posted on the main queue, as `queue: .main` asks.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.installUserScripts()
+                self.run(
+                    "window.__applySettings && window.__applySettings(\(AppSettings.viewerJSON()));",
+                    "applySettings")
+            }
         }
     }
 
@@ -195,8 +203,9 @@ final class ViewerWebView: NSObject, WKScriptMessageHandler {
         }
     }
 
-    /// Hands the daemon's answer to window.__rpcReply. Encoded as JSON text
-    /// and passed as a string literal, so nothing in it is ever run as code.
+    /// Hands the daemon's answer to window.__rpcReply.
+    ///
+    /// Encoded as JSON text and passed as a string literal, so nothing in it is ever run as code.
     private func reply(id: Int, result: Result<[String: Any], EngineError>) {
         let script: String
         switch result {
@@ -228,12 +237,15 @@ private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Serves `sprocket://viewer/<path>`: the three files the engine writes for this
-/// window from `dataDir`, everything else from the viewer folder. A missing
-/// `part.mesh` is a 404, which the viewer reads as an empty document.
+/// Serves `sprocket://viewer/<path>`: the three files the engine writes for this window from
+/// `dataDir`, everything else from the viewer folder.
+///
+/// A missing `part.mesh` is a 404, which the viewer reads as an empty document.
 final class ViewerSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "sprocket"
-    private static let perDocument: Set<String> = ["part.mesh", "features.json", "schemas.json"]
+    nonisolated private static let perDocument: Set<String> = [
+        "part.mesh", "features.json", "schemas.json",
+    ]
 
     private let viewerDir: URL
     private let dataDir: URL
@@ -251,10 +263,11 @@ final class ViewerSchemeHandler: NSObject, WKURLSchemeHandler {
         respond(task, url, try? Data(contentsOf: file), type: Self.mimeType(of: file))
     }
 
-    /// The file a request path names: one of the three per-document files from
-    /// `dataDir`, anything else from `viewerDir`. Nil for a path that climbs out
-    /// of the viewer folder, whatever it says.
-    static func file(forPath path: String, viewerDir: URL, dataDir: URL) -> URL? {
+    /// The file a request path names: one of the three per-document files from `dataDir`, anything
+    /// else from `viewerDir`.
+    ///
+    /// Nil for a path that climbs out of the viewer folder, whatever it says.
+    nonisolated static func file(forPath path: String, viewerDir: URL, dataDir: URL) -> URL? {
         let viewerDir = viewerDir.standardizedFileURL
         let relative = String(path.drop(while: { $0 == "/" }))
         if perDocument.contains(relative) {
@@ -269,12 +282,17 @@ final class ViewerSchemeHandler: NSObject, WKURLSchemeHandler {
     private func respond(
         _ task: WKURLSchemeTask, _ url: URL, _ data: Data?, type: String = "text/plain"
     ) {
-        let response = HTTPURLResponse(
-            url: url,
-            statusCode: data == nil ? 404 : 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": type, "Cache-Control": "no-store"]
-        )!
+        guard
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: data == nil ? 404 : 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": type, "Cache-Control": "no-store"]
+            )
+        else {
+            task.didFailWithError(URLError(.badServerResponse))
+            return
+        }
         task.didReceive(response)
         task.didReceive(data ?? Data())
         task.didFinish()

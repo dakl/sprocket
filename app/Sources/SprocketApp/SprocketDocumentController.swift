@@ -1,10 +1,10 @@
 import AppKit
 
-/// Tells AppKit's document machinery about `.sprocket` in code. A bundled app
-/// would declare the type in its Info.plist, but `swift run` has no bundle, and
-/// without a declaration NSDocumentController knows no document class at all.
-/// The first instance made becomes `NSDocumentController.shared`, so main.swift
-/// makes this one before anything asks.
+/// Tells AppKit's document machinery about `.sprocket` in code.
+///
+/// A bundled app would declare the type in its Info.plist, but `swift run` has no bundle, and
+/// without a declaration NSDocumentController knows no document class at all. The first instance
+/// made becomes `NSDocumentController.shared`, so main.swift makes this one before anything asks.
 final class SprocketDocumentController: NSDocumentController {
     override var defaultType: String? { SprocketDocument.typeName }
     override var documentClassNames: [String] { [NSStringFromClass(SprocketDocument.self)] }

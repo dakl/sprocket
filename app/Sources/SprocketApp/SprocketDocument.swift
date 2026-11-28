@@ -13,11 +13,12 @@ import UniformTypeIdentifiers
 /// until Save. It copies unsaved edits to a recovery file after each change
 /// instead, so a crash loses nothing (see AppDelegate.offerRecovery).
 final class SprocketDocument: NSDocument {
-    /// The app is not bundled in development, so the type has no Info.plist
-    /// declaration and macOS makes one up from the extension. A file on disk gets
-    /// exactly that made-up type, so the document uses it too.
-    static let contentType = UTType(filenameExtension: "sprocket") ?? .data
-    static var typeName: String { contentType.identifier }
+    /// The app is not bundled in development, so the type has no Info.plist declaration and macOS
+    /// makes one up from the extension.
+    ///
+    /// A file on disk gets exactly that made-up type, so the document uses it too.
+    nonisolated static let contentType = UTType(filenameExtension: "sprocket") ?? .data
+    nonisolated static var typeName: String { contentType.identifier }
 
     let engine = EngineDaemon()
     private let token = UUID().uuidString
@@ -63,8 +64,9 @@ final class SprocketDocument: NSDocument {
 
     // MARK: - Reading
 
-    /// The engine reads the file when it starts. A file it cannot load shows the
-    /// engine's own message in the window.
+    /// The engine reads the file when it starts.
+    ///
+    /// A file it cannot load shows the engine's own message in the window.
     override func read(from url: URL, ofType typeName: String) throws {}
 
     override func makeWindowControllers() {
@@ -73,9 +75,10 @@ final class SprocketDocument: NSDocument {
         start(in: controller)
     }
 
-    /// The first start imports build123d, so it runs off the main thread. The
-    /// daemon has written the viewer's files by the time it accepts a
-    /// connection, so the page has a part to load when it opens.
+    /// The first start imports build123d, so it runs off the main thread.
+    ///
+    /// The daemon has written the viewer's files by the time it accepts a connection, so the page
+    /// has a part to load when it opens.
     private func start(in controller: DocumentWindowController) {
         let document: URL
         do {
@@ -126,7 +129,7 @@ final class SprocketDocument: NSDocument {
         pendingRecovery = nil
         Task {
             do {
-                _ = try await engine.call("restore_recovery", ["file": file.path])
+                try await engine.call("restore_recovery", ["file": file.path])
                 try? FileManager.default.removeItem(at: file)
             } catch {
                 presentError(error)
@@ -151,21 +154,28 @@ final class SprocketDocument: NSDocument {
 
     // MARK: - Saving
 
-    /// NSDocument's own safe save writes to a temporary file and swaps it in. The
-    /// engine already writes atomically and has to know the final path, so the
-    /// write goes straight to it.
+    /// NSDocument's own safe save writes to a temporary file and swaps it in.
+    ///
+    /// The engine already writes atomically and has to know the final path, so the write goes
+    /// straight to it.
     override func writeSafely(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
     ) throws {
-        guard isEngineReady else { throw EngineError(message: "the engine has not started yet") }
-        switch saveOperation {
-        case .saveOperation where url == fileURL:
-            _ = try engine.callAndWait("save", [:])
-        case .saveOperation, .saveAsOperation:
-            _ = try engine.callAndWait("save_as", ["path": url.path])
-            discardHoldingFile()
-        default:
-            throw EngineError(message: "Sprocket cannot save a copy yet. Use Save As.")
+        // Saves are synchronous (`canAsynchronouslyWrite` is false), so AppKit calls this on the
+        // main thread.
+        try MainActor.assumeIsolated {
+            guard isEngineReady else {
+                throw EngineError(message: "the engine has not started yet")
+            }
+            switch saveOperation {
+            case .saveOperation where url == fileURL:
+                _ = try engine.callAndWait("save", [:])
+            case .saveOperation, .saveAsOperation:
+                _ = try engine.callAndWait("save_as", ["path": url.path])
+                discardHoldingFile()
+            default:
+                throw EngineError(message: "Sprocket cannot save a copy yet. Use Save As.")
+            }
         }
     }
 
@@ -173,8 +183,9 @@ final class SprocketDocument: NSDocument {
         _ = try engine.callAndWait("open_document", ["path": url.path])
     }
 
-    /// Rename and Move in the title bar move the file. The engine has to follow,
-    /// or the next Save would write to the old path.
+    /// Rename and Move in the title bar move the file.
+    ///
+    /// The engine has to follow, or the next Save would write to the old path.
     override func move(to url: URL, completionHandler: ((Error?) -> Void)? = nil) {
         super.move(to: url) { [weak self] error in
             guard let self, error == nil else {
@@ -183,7 +194,7 @@ final class SprocketDocument: NSDocument {
             }
             Task {
                 do {
-                    _ = try await self.engine.call("document_moved", ["path": url.path])
+                    try await self.engine.call("document_moved", ["path": url.path])
                     completionHandler?(nil)
                 } catch {
                     completionHandler?(error)
@@ -207,7 +218,7 @@ final class SprocketDocument: NSDocument {
             guard response == .OK, let target = panel.url, let self else { return }
             Task {
                 do {
-                    _ = try await self.engine.call("export", [format: target.path])
+                    try await self.engine.call("export", [format: target.path])
                 } catch {
                     self.presentError(error)
                 }
@@ -224,8 +235,9 @@ final class SprocketDocument: NSDocument {
         super.close()
     }
 
-    /// Stops the engine and deletes this document's scratch files. Also run on
-    /// quit, when NSDocument does not close its documents.
+    /// Stops the engine and deletes this document's scratch files.
+    ///
+    /// Also run on quit, when NSDocument does not close its documents.
     func shutDown() {
         engine.shutdown()
         try? FileManager.default.removeItem(at: recoveryURL)

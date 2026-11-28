@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 struct EngineError: LocalizedError {
     let message: String
@@ -20,22 +21,27 @@ struct EngineError: LocalizedError {
 /// app. Each open document has its own daemon (see SprocketDocument), so a
 /// crash costs one window, not all of them. `shutdown()` runs when the document
 /// closes and on app exit, so the engine does not outlive the window.
-final class EngineDaemon {
+///
+/// It is shared across threads: `process`, `descriptor`, `nextID` and `pending` change only under
+/// `lock`, and the `on…` callbacks are set before `start`, so it is marked Sendable by hand.
+final class EngineDaemon: @unchecked Sendable {
     /// Numbers the sockets of one app run: `sprocket-<pid>-<n>.sock`.
-    private static var started = 0
-    private static let startedLock = NSLock()
+    private static let started = OSAllocatedUnfairLock(initialState: 0)
 
     /// Called on the main queue with the new revision after any client's edit.
-    /// `opened` is true when the engine swapped in another document. The last
-    /// argument is the whole notification's params as JSON (author, changes).
+    ///
+    /// `opened` is true when the engine swapped in another document. The last argument is the whole
+    /// notification's params as JSON (author, changes).
     var onDocumentChanged: ((Int, Bool, String?, String) -> Void)?
-    /// Called on the main queue with every `document_changed`'s `unsaved` flag
-    /// and author (`file` when the engine reloaded the file from disk).
+    /// Called on the main queue with the `unsaved` flag and author of every `document_changed`.
+    ///
+    /// The author is `file` when the engine reloaded the file from disk.
     var onSaveStateChanged: ((Bool, String?) -> Void)?
     /// Called on the main queue with any other notification the viewer acts
     /// on, such as `document_conflict`: the method and its params as JSON.
     var onNotification: ((String, String) -> Void)?
     /// Called on the main queue when an agent highlights faces, edges or sketches.
+    ///
     /// An empty pair clears the highlight.
     var onHighlight: (([String], [String]) -> Void)?
     /// Called on the main queue when an agent asks for a screenshot of the
@@ -53,15 +59,16 @@ final class EngineDaemon {
 
     init() {}
 
-    /// Starts the daemon and blocks until it accepts a connection. The daemon
-    /// writes the viewer's files before it opens the socket, so a connection
-    /// means the viewer has something to load. Call off the main thread: the
-    /// first start imports build123d, which takes a few seconds.
+    /// Starts the daemon and blocks until it accepts a connection.
+    ///
+    /// The daemon writes the viewer's files before it opens the socket, so a connection means the
+    /// viewer has something to load. Call off the main thread: the first start imports build123d,
+    /// which takes a few seconds.
     func start(document: URL, viewerDir: URL, recovery: URL) throws {
-        Self.startedLock.lock()
-        Self.started += 1
-        let number = Self.started
-        Self.startedLock.unlock()
+        let number = Self.started.withLock { count in
+            count += 1
+            return count
+        }
         let path =
             NSTemporaryDirectory()
             + "sprocket-\(ProcessInfo.processInfo.processIdentifier)-\(number).sock"
@@ -123,8 +130,10 @@ final class EngineDaemon {
         Thread.detachNewThread { [weak self] in self?.readLoop() }
     }
 
-    /// One JSON-RPC call. The completion runs on a background thread with the
-    /// reply's `result`, or an error carrying the engine's own message.
+    /// One JSON-RPC call.
+    ///
+    /// The completion runs on a background thread with the reply's `result`, or an error carrying
+    /// the engine's own message.
     func call(
         method: String, params: [String: Any],
         completion: @escaping (Result<[String: Any], EngineError>) -> Void
@@ -147,9 +156,10 @@ final class EngineDaemon {
         let fd = descriptor
         lock.unlock()
         let written = line.withUnsafeBytes { buffer -> Int in
+            guard let base = buffer.baseAddress else { return 0 }
             var sent = 0
             while sent < buffer.count {
-                let count = write(fd, buffer.baseAddress! + sent, buffer.count - sent)
+                let count = write(fd, base + sent, buffer.count - sent)
                 if count <= 0 { return -1 }
                 sent += count
             }
@@ -160,9 +170,10 @@ final class EngineDaemon {
         }
     }
 
-    /// Deletes `sprocket-<pid>-<n>.sock` files (and the older `sprocket-<pid>.sock`)
-    /// left by a run that was killed, so they do not pile up. A socket whose pid
-    /// is still alive is kept.
+    /// Deletes `sprocket-<pid>-<n>.sock` files (and the older `sprocket-<pid>.sock`) left by a run
+    /// that was killed, so they do not pile up.
+    ///
+    /// A socket whose pid is still alive is kept.
     static func removeStaleSockets() {
         let directory = NSTemporaryDirectory()
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
@@ -172,8 +183,10 @@ final class EngineDaemon {
         }
     }
 
-    /// The process id in `sprocket-<pid>-<n>.sock`, or in the single-window
-    /// app's `sprocket-<pid>.sock`. Nil for any other name.
+    /// The process id in `sprocket-<pid>-<n>.sock`, or in the single-window app's
+    /// `sprocket-<pid>.sock`.
+    ///
+    /// Nil for any other name.
     static func pid(fromSocketName name: String) -> Int32? {
         guard name.hasPrefix("sprocket-"), name.hasSuffix(".sock") else { return nil }
         let parts = name.dropFirst("sprocket-".count).dropLast(".sock".count).split(
@@ -184,14 +197,17 @@ final class EngineDaemon {
         return Int32(parts[0])
     }
 
-    /// kill(pid, 0) sends nothing. EPERM means the pid exists but is not ours.
+    /// kill(pid, 0) sends nothing.
+    ///
+    /// EPERM means the pid exists but is not ours.
     static func isAlive(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
     }
 
-    /// Marks this document's socket as the newest. The MCP server connects to the
-    /// newest live socket (`find_socket` in mcp_server.py), so an agent started
-    /// now works on the window in front.
+    /// Marks this document's socket as the newest.
+    ///
+    /// The MCP server connects to the newest live socket (`find_socket` in mcp_server.py), so an
+    /// agent started now works on the window in front.
     func markFrontmost() {
         guard let socketPath else { return }
         utimes(socketPath, nil)
@@ -328,16 +344,22 @@ final class EngineDaemon {
 }
 
 extension EngineDaemon {
-    func call(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
-        try await withCheckedThrowingContinuation { continuation in
+    /// One call whose reply the caller does not need, awaited.
+    ///
+    /// The reply is dropped here: a `[String: Any]` is not Sendable, so it cannot cross back to
+    /// the caller's actor.
+    func call(_ method: String, _ params: [String: Any]) async throws {
+        try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<Void, Error>) in
             call(method: method, params: params) { result in
-                continuation.resume(with: result.mapError { $0 as Error })
+                continuation.resume(with: result.map { _ in () }.mapError { $0 as Error })
             }
         }
     }
 
-    /// For NSDocument's synchronous save and revert, which run on the main
-    /// thread. The reply arrives on the read thread, so waiting here is safe.
+    /// For NSDocument's synchronous save and revert, which run on the main thread.
+    ///
+    /// The reply arrives on the read thread, so waiting here is safe.
     func callAndWait(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
         let done = DispatchSemaphore(value: 0)
         var outcome: Result<[String: Any], EngineError> = .failure(EngineError(message: "no reply"))

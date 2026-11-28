@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Sprocket > Settings… (Cmd+,). One window for the app, made on first use.
+/// Sprocket > Settings… (Cmd+,).
+///
+/// One window for the app, made on first use.
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
