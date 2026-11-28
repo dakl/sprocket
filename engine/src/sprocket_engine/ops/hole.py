@@ -187,10 +187,7 @@ def apply(feature: dict, ctx: "Context") -> Part:
     bores = _bore_threads(feature, result, centres, depth, spec)
     if not spec.modeled:
         return result
-    threaded = result
-    for geometry in bores:
-        threaded = modeled(threaded, geometry, spec)
-    return checked(threaded, result, spec.label)
+    return checked(modeled(result, bores, spec), result, spec.label)
 
 
 def _depth(feature: dict, base: Shape) -> float:

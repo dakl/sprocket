@@ -122,3 +122,20 @@ def test_a_bore_split_by_a_slot_is_refused() -> None:
     hole = {**tapped(through=True, thread={"designation": "M4"}), "base": "slot"}
     with pytest.raises(ValueError, match="has 2 bore faces to tap, not one"):
         build([*PLATE, *slot, hole])
+
+
+def test_a_pattern_of_modeled_tapped_holes_cuts_each_hole_the_same() -> None:
+    # The holes share one tap and one boolean.
+    pytest.importorskip("bd_warehouse")
+    wide = [
+        {"id": "ps", "type": "sketch", "plane": "XY", "rect": {"width": 40, "height": 10}},
+        {"id": "plate", "type": "extrude", "profile": "ps", "distance": 6},
+    ]
+    thread = {"designation": "M4", "modeled": True, "ends": "chamfer"}
+    one, _, _ = build([*wide, {**tapped(through=True, thread=thread), "points": [[0, 0, 6]]}])
+    points = [[-15 + 6 * i, 0, 6] for i in range(6)]
+    six, _, _ = build([*wide, {**tapped(through=True, thread=thread), "points": points}])
+    assert six.is_valid
+    assert len(six.solids()) == 1
+    solid = 40 * 10 * 6
+    assert solid - six.volume == pytest.approx(6 * (solid - one.volume), rel=1e-3)

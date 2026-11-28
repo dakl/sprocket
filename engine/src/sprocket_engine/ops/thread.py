@@ -408,17 +408,31 @@ def _tap(length: float, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
     return tap.fuse(*leads) if leads else tap
 
 
-def modeled(base: Shape, geometry: ThreadJson, spec: ThreadSpec) -> Shape:
-    """`base` with the thread `face_thread` found cut into it.
+def modeled(base: Shape, geometries: list[ThreadJson], spec: ThreadSpec) -> Shape:
+    """`base` with the threads `face_thread` found cut into it, in one boolean.
 
-    A hole loses a tap's shape, a shaft everything around a bolt's shape.
+    A hole loses a tap's shape, a shaft everything around a bolt's shape. Building
+    a cutter is most of the cost, so threads that match share one: a pattern of
+    tapped holes builds a single tap.
     """
+    cutters: dict[tuple[bool, float, float, tuple[bool, bool]], Shape] = {}
+    placed = []
+    for geometry in geometries:
+        # A chamfer leads a mating part in, so it goes only where one enters.
+        chamfer = open_ends(base, geometry) if spec.ends == "chamfer" else (False, False)
+        key = (geometry["internal"], geometry["length"], geometry["radius"], chamfer)
+        if key not in cutters:
+            cutters[key] = _cutter(geometry, spec, chamfer)
+        place = Plane(origin=Vector(*geometry["start"]), z_dir=Vector(*geometry["direction"]))
+        placed.append(place * cutters[key])
+    return base.cut(*placed)
+
+
+def _cutter(geometry: ThreadJson, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
+    """What one thread cuts away, in its own frame: a tap, or a die for a shaft."""
     length = geometry["length"]
-    place = Plane(origin=Vector(*geometry["start"]), z_dir=Vector(*geometry["direction"]))
-    # A chamfer leads a mating part in, so it goes only where one enters.
-    chamfer = open_ends(base, geometry) if spec.ends == "chamfer" else (False, False)
     if geometry["internal"]:
-        return base.cut(place * _tap(length, spec, chamfer))
+        return _tap(length, spec, chamfer)
     need = chamfer_height(spec.pitch) * sum(chamfer)
     if length <= need:
         raise ValueError(
@@ -435,8 +449,7 @@ def modeled(base: Shape, geometry: ThreadJson, spec: ThreadSpec) -> Shape:
         spec.ends or "fade",
         chamfer=chamfer,
     )
-    die = Cylinder(geometry["radius"] + 1, length, align=BOTTOM).cut(bolt)
-    return base.cut(place * die)
+    return Cylinder(geometry["radius"] + 1, length, align=BOTTOM).cut(bolt)
 
 
 def checked(result: Shape, base: Shape, label: str) -> Part:
@@ -456,4 +469,4 @@ def apply(feature: dict[str, object], ctx: "Context") -> Shape:
     spec = ThreadSpec.parse(cast("str", feature["id"]), feature)
     if not spec.modeled:
         return base
-    return checked(modeled(base, geometry, spec), base, f"thread {spec.label}")
+    return checked(modeled(base, [geometry], spec), base, f"thread {spec.label}")
