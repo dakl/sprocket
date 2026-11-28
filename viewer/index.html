@@ -3224,8 +3224,27 @@
       bodyDrag = { body, x: event.clientX, y: event.clientY, row, started: false, target: null };
     }
 
+    /// Ends the drag. A drop event applies the drop; null cancels it.
+    function endBodyDrag(drop) {
+      const drag = bodyDrag;
+      bodyDrag = null;
+      if (!drag || !drag.started) return;
+      drag.row.classList.remove("drag-source");
+      if (drag.target) drag.target.classList.remove("drop-target");
+      dragLabelEl.style.display = "none";
+      if (!drop) return;
+      // The click that follows this release is the end of a drag, not a pick.
+      swallowClick = true;
+      setTimeout(() => (swallowClick = false), 0);
+      const action = drag.target && dropAction(drag.body, drag.target);
+      if (action) action(drop.clientX, drop.clientY);
+    }
+
     window.addEventListener("pointermove", (event) => {
       if (!bodyDrag) return;
+      // A release the window never saw (outside it, or a system gesture) leaves
+      // no button down: the drag is over.
+      if (event.buttons === 0) return endBodyDrag(null);
       if (!bodyDrag.started) {
         if (Math.hypot(event.clientX - bodyDrag.x, event.clientY - bodyDrag.y) < DRAG_START) return;
         bodyDrag.started = true;
@@ -3246,20 +3265,15 @@
       }
     });
 
-    window.addEventListener("pointerup", (event) => {
-      if (!bodyDrag) return;
-      const drag = bodyDrag;
-      bodyDrag = null;
-      if (!drag.started) return;
-      // The click that follows this release is the end of a drag, not a pick.
-      swallowClick = true;
-      setTimeout(() => (swallowClick = false), 0);
-      drag.row.classList.remove("drag-source");
-      if (drag.target) drag.target.classList.remove("drop-target");
-      dragLabelEl.style.display = "none";
-      const action = drag.target && dropAction(drag.body, drag.target);
-      if (action) action(event.clientX, event.clientY);
-    });
+    window.addEventListener("pointerup", (event) => endBodyDrag(event));
+    window.addEventListener("pointercancel", () => endBodyDrag(null));
+    // Escape during a drag cancels it, and does nothing else.
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !bodyDrag || !bodyDrag.started) return;
+      event.stopPropagation();
+      event.preventDefault();
+      endBodyDrag(null);
+    }, true);
 
     window.addEventListener("click", (event) => {
       if (swallowClick) {
