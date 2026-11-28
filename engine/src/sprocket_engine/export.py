@@ -96,14 +96,34 @@ def _file_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "body"
 
 
+def _unique_files(names, directory, extension) -> list[Path]:
+    """A path in `directory` per name, numbered `_2`, `_3`... where two would clash.
+
+    Names clash after `_file_name` cleans them ("A/B" and "A B" both become
+    "A_B"), and without regard to case, because the Mac's file system ignores it.
+    """
+    used: set[str] = set()
+    paths = []
+    for name in names:
+        stem = _file_name(name)
+        candidate, number = stem, 1
+        while candidate.lower() in used:
+            number += 1
+            candidate = f"{stem}_{number}"
+        used.add(candidate.lower())
+        paths.append(Path(directory) / f"{candidate}.{extension}")
+    return paths
+
+
 def write_stl_dir(bodies, directory) -> list[Path]:
     """One STL per body, named after the body, in an existing directory."""
     directory = Path(directory)
     if not directory.is_dir():
         raise ExportError(f"cannot write STL files to {directory}: the directory does not exist")
+    made = _made(bodies)
+    targets = _unique_files([body.get("name") or body["id"] for body in made], directory, "stl")
     written = []
-    for body in _made(bodies):
-        target = directory / f"{_file_name(body.get('name') or body['id'])}.stl"
+    for body, target in zip(made, targets):
         write_stl(body["shape"], target)
         written.append(target)
     return written
@@ -139,13 +159,18 @@ def write_3mf_dir(bodies, directory, split: str = "body") -> list[Path]:
     directory = Path(directory)
     if not directory.is_dir():
         raise ExportError(f"cannot write 3MF files to {directory}: the directory does not exist")
-    files: dict[str, list[dict]] = {}
+    # Keyed by group, or by body id for a body on its own, so a body named
+    # like a group still gets a file of its own.
+    files: dict[tuple, list[dict]] = {}
     for body in _made(bodies):
         group = body.get("group") if split == "group" else None
-        files.setdefault(group or body.get("name") or body["id"], []).append(body)
+        files.setdefault(("group", group) if group else ("body", body["id"]), []).append(body)
+    names = [
+        key[1] if key[0] == "group" else members[0].get("name") or key[1]
+        for key, members in files.items()
+    ]
     written = []
-    for name, members in files.items():
-        target = directory / f"{_file_name(name)}.3mf"
+    for members, target in zip(files.values(), _unique_files(names, directory, "3mf")):
         write_3mf(members, target)
         written.append(target)
     return written

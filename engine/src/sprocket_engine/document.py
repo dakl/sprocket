@@ -609,8 +609,8 @@ class Document:
             )
         return self.revision
 
-    def set_visibility(self, body_id: str, visible: object = None, ghost: object = None) -> int:
-        """Shows, hides or ghosts one body.
+    def set_visibility(self, body_id, visible: object = None, ghost: object = None) -> int:
+        """Shows, hides or ghosts one body, or a list of them as one change.
 
         A ghost draws translucent, with faint edges. This is view state, saved
         with the document but not an edit, so it adds nothing to the log. The
@@ -619,7 +619,10 @@ class Document:
         is stored only where it differs from that default. The flags come from
         JSON, so they are checked here.
         """
-        index = self.index_of(body_id)
+        body_ids = body_id if isinstance(body_id, list) else [body_id]
+        if not body_ids:
+            raise DocumentError("set_visibility needs at least one body id")
+        indices = [self.index_of(item) for item in body_ids]
         if visible is None and ghost is None:
             message = "set_visibility needs 'visible' or 'ghost'"
             raise DocumentError(message)
@@ -627,19 +630,20 @@ class Document:
             if value is not None and not isinstance(value, bool):
                 message = f"'{name}' must be true or false"
                 raise DocumentError(message)
-        settings = dict(self.bodies.get(body_id, {}))
-        if visible is not None:
-            settings.pop("visible", None)
-            if not visible:
-                settings["visible"] = False
-        if ghost is not None:
-            settings.pop("ghost", None)
-            if ghost != (self.features[index].get("type") == "reference"):
-                settings["ghost"] = ghost
-        if settings:
-            self.bodies[body_id] = settings
-        else:
-            self.bodies.pop(body_id, None)
+        for body_id, index in zip(body_ids, indices):
+            settings = dict(self.bodies.get(body_id, {}))
+            if visible is not None:
+                settings.pop("visible", None)
+                if not visible:
+                    settings["visible"] = False
+            if ghost is not None:
+                settings.pop("ghost", None)
+                if ghost != (self.features[index].get("type") == "reference"):
+                    settings["ghost"] = ghost
+            if settings:
+                self.bodies[body_id] = settings
+            else:
+                self.bodies.pop(body_id, None)
         self.revision += 1
         return self.revision
 

@@ -948,7 +948,7 @@ def _set_parameter(daemon: Daemon, params: dict) -> dict:
 
 
 def _set_visibility(daemon: Daemon, params: dict) -> dict:
-    """Shows, hides or ghosts a body.
+    """Shows, hides or ghosts a body, or every body in `ids` as one undo step.
 
     Undoable, but not an edit: no log entry, no timeline row. Hidden and
     ghosted bodies still export.
@@ -959,7 +959,8 @@ def _set_visibility(daemon: Daemon, params: dict) -> dict:
     if params.get("base_revision") is not None and params["base_revision"] != document.revision:
         raise StaleRevision(params["base_revision"], document.revision)
     base_revision = document.revision
-    revision = document.set_visibility(params.get("id"), params.get("visible"), params.get("ghost"))
+    target = params["ids"] if "ids" in params else params.get("id")
+    revision = document.set_visibility(target, params.get("visible"), params.get("ghost"))
     daemon.undo_stack.append(before)
     del daemon.undo_stack[:-UNDO_LIMIT]
     daemon.redo_stack.clear()

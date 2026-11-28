@@ -1993,16 +1993,19 @@
         call = () => rpcCall("set_appearances", { appearances: message.appearances, author: "viewer", base_revision: message.base_revision });
       } else if (message.type === "set_visibility") {
         // View state, not an edit: undoable, but no log entry or timeline row.
-        call = () => rpcCall("set_visibility", { id: message.id, visible: message.visible, ghost: message.ghost });
+        // `ids` (a body group's eye) changes several bodies as one undo step.
+        const ids = message.ids || [message.id];
+        const target = message.ids ? { ids } : { id: message.id };
+        call = () => rpcCall("set_visibility", { ...target, visible: message.visible, ghost: message.ghost });
         // Shown before the engine answers. Its answer carries every body's
-        // settings and redraws again from those; a refusal puts the body back.
-        const body = (lastParsedMesh?.header.bodies || []).find((item) => item.id === message.id);
-        if (body) {
-          const was = { id: body.id, visible: body.visible !== false, ghost: body.ghost ?? body.reference };
-          redrawBodies([{ id: body.id, visible: message.visible ?? was.visible, ghost: message.ghost ?? was.ghost }]);
+        // settings and redraws again from those; a refusal puts the bodies back.
+        const changed = (lastParsedMesh?.header.bodies || []).filter((item) => ids.includes(item.id));
+        if (changed.length) {
+          const was = changed.map((body) => ({ id: body.id, visible: body.visible !== false, ghost: body.ghost ?? body.reference }));
+          redrawBodies(was.map((body) => ({ id: body.id, visible: message.visible ?? body.visible, ghost: message.ghost ?? body.ghost })));
           const send = call;
           call = () => send().catch((error) => {
-            redrawBodies([was]);
+            redrawBodies(was);
             throw error;
           });
         }
@@ -3301,16 +3304,25 @@
           addRow({ depth: 2, label: "Body1", visible: bodyVisible, onToggle: () => { bodyVisible = !bodyVisible; applyVisibility(); renderBrowser(); } });
         }
         // A body group is a row of its own, where its first body would be, with
-        // its bodies under it. It is a name only: the eye stays on each body.
+        // its bodies under it. Its eye hides or shows them all as one undo step:
+        // it shows them when any is hidden, else hides them.
         const shownGroups = new Set();
         for (const body of bodies) {
           if (body.group && !body.reference) {
             if (shownGroups.has(body.group)) continue;
             shownGroups.add(body.group);
             const key = "body-group:" + body.group;
-            addRow({ depth: 2, group: key, label: body.group, noEye: true });
+            const members = bodies.filter((item) => item.group === body.group && !item.reference);
+            const allShown = members.every((item) => item.visible !== false);
+            addRow({
+              depth: 2,
+              group: key,
+              label: body.group,
+              visible: allShown,
+              onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((item) => item.id), visible: !allShown }),
+            });
             if (collapsedGroups.has(key)) continue;
-            for (const member of bodies.filter((item) => item.group === body.group && !item.reference)) addBodyRow(member, 3);
+            for (const member of members) addBodyRow(member, 3);
           } else {
             addBodyRow(body, 2);
           }

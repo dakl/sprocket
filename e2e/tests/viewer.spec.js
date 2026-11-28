@@ -585,6 +585,14 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
     .toEqual(["STL", "3MF", "STEP", "3MF, a file per body", "3MF, a file per group"]);
   await page.keyboard.press("Escape");
 
+  // The group's eye hides its bodies, and one undo shows them again.
+  await groupRow.locator(".browser-eye").click();
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible).toBe(false);
+  await expect(groupRow.locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+  await page.mouse.click(640, 790);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible).toBe(true);
+
   // Undo takes it out again: it is an ordinary edit.
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");

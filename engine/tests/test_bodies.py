@@ -198,6 +198,31 @@ def test_3mf_per_group(tmp_path):
         write_3mf_dir(bodies, tmp_path, "colour")
 
 
+def test_per_body_files_never_share_a_name(tmp_path):
+    third = [
+        {"id": "ts", "type": "sketch", "plane": "XY", "circle": {"radius": 2, "center": [-30, 0]}},
+        {"id": "knob", "type": "extrude", "profile": "ts", "distance": 4},
+    ]
+    # Two bodies named alike apart from case, and a third named like a group.
+    settings = {
+        "case": {"name": "Part"},
+        "lid": {"name": "part"},
+        "knob": {"name": "Shell"},
+    }
+    _, bodies = bodies_of(CASE + third, settings)
+    (tmp_path / "a").mkdir()
+    names = [path.name for path in write_3mf_dir(bodies, tmp_path / "a")]
+    assert names == ["Part.3mf", "part_2.3mf", "Shell.3mf"]
+    names = [path.name for path in write_stl_dir(bodies, tmp_path / "a")]
+    assert names == ["Part.stl", "part_2.stl", "Shell.stl"]
+    settings["case"]["group"] = "Shell"
+    settings["lid"]["group"] = "Shell"
+    _, bodies = bodies_of(CASE + third, settings)
+    (tmp_path / "b").mkdir()
+    names = [path.name for path in write_3mf_dir(bodies, tmp_path / "b", "group")]
+    assert names == ["Shell.3mf", "Shell_2.3mf"]
+
+
 def test_set_body_sets_and_clears_a_group():
     document = Document(CASE)
     document.apply_edits([{"op": "set_body", "id": "lid", "group": "Shell"}], None, "test")
@@ -251,6 +276,19 @@ def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path):
         assert client.call("get_bodies")["bodies"][1]["visible"] is True
         assert len(daemon.session.document.log) == log_length
         assert client.call("get_timeline")["timeline"] == timeline["timeline"]
+
+
+def test_hiding_several_bodies_is_one_undo_step(tmp_path):
+    with (
+        running({"features": CASE}, tmp_path) as daemon,
+        Client(daemon.socket_path) as client,
+    ):
+        before = daemon.session.document.revision
+        reply = client.call("set_visibility", ids=["case", "lid"], visible=False)
+        assert reply["revision"] == before + 1
+        assert [body["visible"] for body in client.call("get_bodies")["bodies"]] == [False, False]
+        client.call("undo")
+        assert [body["visible"] for body in client.call("get_bodies")["bodies"]] == [True, True]
 
 
 def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch):
