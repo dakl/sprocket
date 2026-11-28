@@ -206,7 +206,7 @@ test("parallel, perpendicular and equal do what they say", () => {
       { kind: "equal", a: "e1", b: "e2" },
     ],
   };
-  const [e1, e2, e3] = solve(gcs, sketch).sketch.entities;
+  const [_e1, e2, e3] = solve(gcs, sketch).sketch.entities;
   near(e2.p1[1] - e2.p0[1], 0, "e2 is parallel to e1");
   near(length(e2.p0, e2.p1), 10, "e2 is as long as e1");
   near(e3.p1[0] - e3.p0[0], 0, "e3 is perpendicular to e1");

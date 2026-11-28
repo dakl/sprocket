@@ -91,7 +91,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const RULES = {
     /// Sets a named parameter, or removes it when `value` is null. `value` is
     /// what was typed: a number, or an expression with or without its "=".
-    set_parameter(state, message) {
+    set_parameter(_state, message) {
       require_(message, "name");
       if (!EDITS_PARAMETER_NAME.test(message.name)) {
         fail(
@@ -113,7 +113,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
     /// Names, colours or finishes one body. Only the fields given change. Showing and
     /// hiding is view state, sent as the daemon's set_visibility instead.
-    set_body(state, message) {
+    set_body(_state, message) {
       require_(message, "id");
       const edit = { op: "set_body", id: message.id };
       for (const name of ["name", "color", "material"]) {
@@ -253,7 +253,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
       ];
     },
 
-    update_feature(state, message) {
+    update_feature(_state, message) {
       require_(message, "id", "feature");
       return [{ op: "update", id: message.id, feature: message.feature }];
     },

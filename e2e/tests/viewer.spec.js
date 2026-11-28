@@ -1308,7 +1308,7 @@ test("wheel zoom follows the distance scrolled, and the zoom setting scales it",
   // One 100 px event, then twenty of 5 px: the same zoom. OrbitControls' own
   // fixed step made the twenty zoom twenty times as far.
   const one = await zoomBy([100]);
-  const twenty = await zoomBy(Array(20).fill(5));
+  const twenty = await zoomBy(new Array(20).fill(5));
   expect(twenty).toBeCloseTo(one, 3);
   expect(one).toBeCloseTo(0.05, 3);
 

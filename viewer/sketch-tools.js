@@ -113,7 +113,7 @@
     sweep(arc.a0, angleAt(arc.c, point)) <= arcSpan(arc) + EPS / Math.max(arc.r, EPS);
 
   /// Where `first` meets `second`. With `extendFirst`, a line is taken as endless and an arc as its whole circle.
-  function intersections(sketch, first, second, extendFirst) {
+  function intersections(_sketch, first, second, extendFirst) {
     if (first.kind === "line" && second.kind === "line") {
       return lineLine(first.p0, first.p1, second.p0, second.p1, extendFirst);
     }
