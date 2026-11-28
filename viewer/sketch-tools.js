@@ -668,4 +668,4 @@
   } else {
     root.SketchTools = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

@@ -1,3 +1,6 @@
+const EDITS_NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 // Turns what the viewer does into document edits: the one place these rules live.
 //
 // The viewer speaks in gestures ("extrude this face", "drag this sketch
@@ -69,7 +72,7 @@
     return null;
   }
 
-  const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+  const NUMBER = EDITS_NUMBER;
 
   /// What a parameter box holds, as the document stores it: a number, or an
   /// "=expression" over the other parameters. A bare expression such as
@@ -90,7 +93,7 @@
     /// what was typed: a number, or an expression with or without its "=".
     set_parameter(state, message) {
       require_(message, "name");
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(message.name)) {
+      if (!EDITS_PARAMETER_NAME.test(message.name)) {
         fail(
           "a parameter name is letters, digits and underscores, and does not start with a digit",
         );
@@ -280,4 +283,4 @@
   } else {
     root.ViewerEdits = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

@@ -181,4 +181,4 @@
   } else {
     root.ViewerHandles = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

@@ -5,6 +5,9 @@
 const { test, expect } = require("@playwright/test");
 const { rpc, resetDocument, settled } = require("./helpers.js");
 
+const BUTTON_TOOL_SHELL = /^button#tool-shell/;
+const SHOWN = /shown/;
+
 const SLOW = { timeout: 15_000 };
 
 const BOX = {
@@ -27,9 +30,9 @@ test("a click on a toolbar button opens its tool, and the pointer shows where it
   request,
 }, info) => {
   const answer = await rpc(request, "agent_pointer", { action: "click", target: "#tool-shell" });
-  expect(answer.element).toMatch(/^button#tool-shell/);
+  expect(answer.element).toMatch(BUTTON_TOOL_SHELL);
   await expect(page.locator("#modify-panel")).toBeVisible();
-  await expect(page.locator("#agent-pointer")).toHaveClass(/shown/);
+  await expect(page.locator("#agent-pointer")).toHaveClass(SHOWN);
   const box = await page.locator("#tool-shell").boundingBox();
   // The pointer slides there over 0.3 s, which a loaded machine can stretch.
   await expect

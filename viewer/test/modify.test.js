@@ -29,8 +29,8 @@ test("fillet and chamfer take their one number and the selector", () => {
 });
 
 test("a number that is not above zero is refused with the field's name", () => {
-  assert.match(featureFor("fillet", { radius: "0" }, { base: "f2", edges }).error, /Radius/);
-  assert.match(featureFor("chamfer", { length: "abc" }, { base: "f2", edges }).error, /Distance/);
+  assert.match(featureFor("fillet", { radius: "0" }, { base: "f2", edges }).error, RADIUS);
+  assert.match(featureFor("chamfer", { length: "abc" }, { base: "f2", edges }).error, DISTANCE);
 });
 
 test("shell opens the picked face unless told to stay closed", () => {
@@ -75,7 +75,7 @@ test("a hole drills against the face normal, and the head fields follow the kind
   assert.match(
     featureFor("hole", { ...defaults("hole"), kind: "countersink", head_diameter: "3" }, target)
       .error,
-    /larger/,
+    LARGER,
   );
 });
 
@@ -93,7 +93,10 @@ test("revolve sweeps the sketch about an axis, a full turn by default", () => {
     axis: "Y",
   });
   assert.equal(featureFor("revolve", { axis: "X", angle: "90" }, { profile: "f1" }).angle, 90);
-  assert.match(featureFor("revolve", { axis: "X", angle: "400" }, { profile: "f1" }).error, /360/);
+  assert.match(
+    featureFor("revolve", { axis: "X", angle: "400" }, { profile: "f1" }).error,
+    OVER_360,
+  );
 });
 
 test("starting values scale with the part and fall back to fixed ones", () => {
@@ -133,19 +136,19 @@ test("a construct plane starts from the chosen plane and moves by a signed offse
     plane: { construct: "f3" },
     offset: -2.5,
   });
-  assert.match(featureFor("plane", { plane: "XY", offset: "0" }, target).error, /not 0/);
-  assert.match(featureFor("plane", { plane: "nope", offset: "1" }, target).error, /Pick the plane/);
+  assert.match(featureFor("plane", { plane: "XY", offset: "0" }, target).error, NOT_ZERO);
+  assert.match(featureFor("plane", { plane: "nope", offset: "1" }, target).error, PICK_THE_PLANE);
 });
 
 test("an axis needs a pick, and a point takes its numbers", () => {
-  assert.match(featureFor("axis", {}, {}).error, /Pick/);
+  assert.match(featureFor("axis", {}, {}).error, PICK);
   const axis = { base: "f2", face: { select: [{ op: "faces" }] } };
   assert.deepEqual(featureFor("axis", {}, { axis }), { type: "axis", axis });
   assert.deepEqual(featureFor("point", { x: "1", y: "-2.00004", z: "0" }, {}), {
     type: "point",
     at: [1, -2, 0],
   });
-  assert.match(featureFor("point", { x: "a", y: "0", z: "0" }, {}).error, /X must be a number/);
+  assert.match(featureFor("point", { x: "a", y: "0", z: "0" }, {}).error, MUST_BE_NUMBER);
   assert.deepEqual(defaults("point", { at: [3, 4, 5] }), { x: 3, y: 4, z: 5 });
 });
 
@@ -189,16 +192,16 @@ test("linear and circular patterns carry their direction or axis, count and spac
   );
   assert.match(
     featureFor("linear", { direction: "X", count: "1", spacing: "8", into: "same" }, target).error,
-    /whole number, at least 2/,
+    WHOLE_NUMBER_AT_LEAST,
   );
   assert.match(
     featureFor("linear", { direction: "X", count: "2.5", spacing: "8", into: "same" }, target)
       .error,
-    /whole number/,
+    WHOLE_NUMBER,
   );
   assert.match(
     featureFor("linear", { direction: "X", count: "3", spacing: "0", into: "same" }, target).error,
-    /not 0/,
+    NOT_ZERO,
   );
   assert.deepEqual(
     featureFor(
@@ -221,7 +224,7 @@ test("linear and circular patterns carry their direction or axis, count and spac
   );
   assert.match(
     featureFor("circular", { axis: "Z", count: "3", angle: "400", into: "same" }, target).error,
-    /at most 360/,
+    AT_MOST,
   );
 });
 
@@ -242,7 +245,7 @@ test("combine maps its mode to a boolean and refuses one body twice", () => {
   );
   assert.match(
     featureFor("combine", { target: "f2", tool: "f2", mode: "join" }, {}).error,
-    /different bodies/,
+    DIFFERENT_BODIES,
   );
 });
 
@@ -264,6 +267,26 @@ test("a dynamic choice starts on the first one offered", () => {
 
 const { threadSize } = require("../modify.js");
 
+const BETWEEN_45 = /-45 and 45/;
+const ANOTHER_SKETCH = /another sketch/;
+const AT_MOST = /at most 360/;
+const DIFFERENT_BODIES = /different bodies/;
+const DIFFERENT_SKETCH = /different sketch/;
+const DISTANCE = /Distance/;
+const DISTANCE_OR_AN_ANGLE = /distance or an angle/;
+const LARGER = /larger/;
+const MUST_BE_NUMBER = /X must be a number/;
+const NOT_ZERO = /not 0/;
+const OR_MORE = /0 or more/;
+const OVER_360 = /360/;
+const PICK = /Pick/;
+const PICK_THE_PLANE = /Pick the plane/;
+const RADIUS = /Radius/;
+const SMALLER_THAN_THE_RING = /smaller than the ring/;
+const WHOLE_NUMBER = /whole number/;
+const WHOLE_NUMBER_AT_LEAST = /whole number, at least 2/;
+const WIDTH = /Width/;
+
 test("draft keeps its angle under 45 degrees either way and names the neutral plane", () => {
   const faces = { select: [{ op: "faces" }] };
   const target = { base: "f2", faces, choices: { neutral: { XY: "XY" } } };
@@ -274,8 +297,8 @@ test("draft keeps its angle under 45 degrees either way and names the neutral pl
     neutral: "XY",
     angle: -3,
   });
-  assert.match(featureFor("draft", { neutral: "XY", angle: "45" }, target).error, /-45 and 45/);
-  assert.match(featureFor("draft", { neutral: "XY", angle: "0" }, target).error, /not 0/);
+  assert.match(featureFor("draft", { neutral: "XY", angle: "45" }, target).error, BETWEEN_45);
+  assert.match(featureFor("draft", { neutral: "XY", angle: "0" }, target).error, NOT_ZERO);
 });
 
 test("split leaves out keep when it keeps both pieces", () => {
@@ -386,7 +409,7 @@ test("sweep and loft make a new body or combine with the body named in Into", ()
   );
   assert.match(
     featureFor("sweep", { path: "f1", into: "new" }, { profile: "f1" }).error,
-    /another sketch/,
+    ANOTHER_SKETCH,
   );
   assert.deepEqual(
     featureFor(
@@ -398,7 +421,7 @@ test("sweep and loft make a new body or combine with the body named in Into", ()
   );
   assert.match(
     featureFor("loft", { first: "f1", second: "f1", third: "none", into: "new" }, {}).error,
-    /different sketch/,
+    DIFFERENT_SKETCH,
   );
 });
 
@@ -431,18 +454,18 @@ test("primitive sends only the sizes its shape reads, and drops defaults", () =>
   };
   assert.equal(featureFor("primitive", cone, target).top_radius, 2);
   assert.equal(featureFor("primitive", { ...cone, top_radius: "0" }, target).top_radius, undefined);
-  assert.match(featureFor("primitive", { ...cone, top_radius: "-1" }, target).error, /0 or more/);
+  assert.match(featureFor("primitive", { ...cone, top_radius: "-1" }, target).error, OR_MORE);
   const torus = {
     ...defaults("primitive", {}),
     shape: "torus",
     major_radius: "3",
     minor_radius: "3",
   };
-  assert.match(featureFor("primitive", torus, target).error, /smaller than the ring/);
+  assert.match(featureFor("primitive", torus, target).error, SMALLER_THAN_THE_RING);
   // A box's width is checked; a sphere does not read it.
   assert.match(
     featureFor("primitive", { ...defaults("primitive", {}), width: "0" }, target).error,
-    /Width/,
+    WIDTH,
   );
   assert.ok(
     !featureFor("primitive", { ...defaults("primitive", {}), shape: "sphere", width: "0" }, target)
@@ -453,7 +476,7 @@ test("primitive sends only the sizes its shape reads, and drops defaults", () =>
 test("move moves the body, or a copy with Copy on, and needs a distance or an angle", () => {
   const target = { tool: "f2", choices: { axis: { Z: "Z", ax: { construct: "ax" } } } };
   const values = defaults("move", {});
-  assert.match(featureFor("move", values, target).error, /distance or an angle/);
+  assert.match(featureFor("move", values, target).error, DISTANCE_OR_AN_ANGLE);
   assert.deepEqual(featureFor("move", { ...values, dz: "5" }, target), {
     type: "move",
     base: "f2",

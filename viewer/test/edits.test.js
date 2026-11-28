@@ -2,6 +2,21 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { editsFor } = require("../edits.js");
 
+const DOES_NOT_START_WITH = /does not start with a digit/;
+const ENTITIES_OR_POLYGON = /entities or polygon/;
+const LETTERS_DIGITS = /letters, digits/;
+const NEEDS_NAME_COLOR_OR = /needs name, color or material/;
+const NO_PART = /no part/;
+const NO_PART_YET = /no part yet/;
+const NO_SKETCH = /no sketch/;
+const NUMBER_OR_AN_EXPRESSION = /number or an expression/;
+const POINT = /point/;
+const PROFILE_OR_PROFILES = /profile or profiles/;
+const TYPE = /type/;
+const UNKNOWN_SKETCH_ID = /unknown sketch id 'e1'/;
+const UNKNOWN_SKETCH_ID_2 = /unknown sketch id/;
+const UNKNOWN_VIEWER_COMMAND = /unknown viewer command/;
+
 const sketch = { id: "s1", type: "sketch", plane: "XY", rect: { width: 40, height: 30 } };
 const extrude = { id: "e1", type: "extrude", profile: "s1", distance: 10 };
 const box = { features: [sketch, extrude], rollbackIndex: 2 };
@@ -67,12 +82,12 @@ test("the first extrude has no base", () => {
 test("extrude_sketch refuses a sketch that is not there", () => {
   assert.throws(
     () => editsFor(box, { type: "extrude_sketch", profile: "nope", distance: 4 }),
-    /unknown sketch id/,
+    UNKNOWN_SKETCH_ID_2,
   );
 });
 
 test("extrude_face refuses an empty document", () => {
-  assert.throws(() => editsFor({ features: [], rollbackIndex: 0 }, topFace), /no part/);
+  assert.throws(() => editsFor({ features: [], rollbackIndex: 0 }, topFace), NO_PART);
 });
 
 test("dragging a corner turns a rect sketch into a polygon and leaves the input alone", () => {
@@ -95,7 +110,7 @@ test("dragging a corner turns a rect sketch into a polygon and leaves the input 
 });
 
 test("update_sketch refuses a feature that is not a sketch", () => {
-  assert.throws(() => editsFor(box, { type: "update_sketch", id: "e1", polygon: [] }), /no sketch/);
+  assert.throws(() => editsFor(box, { type: "update_sketch", id: "e1", polygon: [] }), NO_SKETCH);
 });
 
 test("set_body passes only the fields given", () => {
@@ -107,10 +122,7 @@ test("set_body passes only the fields given", () => {
     editsFor(box, { type: "set_body", id: "f2", color: "#ff0000", visible: false }),
     [{ op: "set_body", id: "f2", color: "#ff0000" }],
   );
-  assert.throws(
-    () => editsFor(box, { type: "set_body", id: "f2" }),
-    /needs name, color or material/,
-  );
+  assert.throws(() => editsFor(box, { type: "set_body", id: "f2" }), NEEDS_NAME_COLOR_OR);
   assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", material: "bare_metal" }), [
     { op: "set_body", id: "f2", material: "bare_metal" },
   ]);
@@ -134,7 +146,7 @@ test("new_document deletes every feature newest first, then rolls back to zero",
 });
 
 test("an unknown gesture is an error, not a silent no-op", () => {
-  assert.throws(() => editsFor(box, { type: "bogus" }), /unknown viewer command/);
+  assert.throws(() => editsFor(box, { type: "bogus" }), UNKNOWN_VIEWER_COMMAND);
 });
 
 const drawn = [{ id: "e1", kind: "line", p0: [0, 0], p1: [1, 0] }];
@@ -156,7 +168,7 @@ test("add_sketch takes entities and constraints as well as a polygon", () => {
     entities: drawn,
     constraints: [{ kind: "horizontal", e: "e1" }],
   });
-  assert.throws(() => editsFor(box, { type: "add_sketch", plane: "XY" }), /entities or polygon/);
+  assert.throws(() => editsFor(box, { type: "add_sketch", plane: "XY" }), ENTITIES_OR_POLYGON);
 });
 
 test("extrude_sketch with profiles keeps the region names and checks every sketch exists", () => {
@@ -172,12 +184,9 @@ test("extrude_sketch with profiles keeps the region names and checks every sketc
         profiles: [{ sketch: "e1", bounded_by: [] }],
         distance: 3,
       }),
-    /unknown sketch id 'e1'/,
+    UNKNOWN_SKETCH_ID,
   );
-  assert.throws(
-    () => editsFor(box, { type: "extrude_sketch", distance: 3 }),
-    /profile or profiles/,
-  );
+  assert.throws(() => editsFor(box, { type: "extrude_sketch", distance: 3 }), PROFILE_OR_PROFILES);
 });
 
 test("update_sketch_entities redraws a sketch and drops its old single shape", () => {
@@ -188,7 +197,7 @@ test("update_sketch_entities redraws a sketch and drops its old single shape", (
   assert.equal(update.feature.plane, "XY");
   assert.throws(
     () => editsFor(box, { type: "update_sketch_entities", id: "e1", entities: drawn }),
-    /no sketch/,
+    NO_SKETCH,
   );
 });
 
@@ -203,7 +212,7 @@ test("extrude_face uses the selector the engine made from the pick, when there i
 });
 
 test("extrude_face without a selector still needs the point and normal", () => {
-  assert.throws(() => editsFor(box, { type: "extrude_face", distance: 5 }), /point/);
+  assert.throws(() => editsFor(box, { type: "extrude_face", distance: 5 }), POINT);
 });
 
 test("add_feature inserts a tool panel's feature with a fresh id", () => {
@@ -218,9 +227,9 @@ test("add_feature inserts a tool panel's feature with a fresh id", () => {
   assert.throws(
     () =>
       editsFor({ features: [sketch], rollbackIndex: 0 }, { type: "add_feature", feature: fillet }),
-    /no part/,
+    NO_PART,
   );
-  assert.throws(() => editsFor(box, { type: "add_feature", feature: {} }), /type/);
+  assert.throws(() => editsFor(box, { type: "add_feature", feature: {} }), TYPE);
 });
 
 test("set_parameter takes a number, a typed number, or an expression with or without its =", () => {
@@ -240,15 +249,15 @@ test("set_parameter takes a number, a typed number, or an expression with or wit
 test("set_parameter refuses an empty value and a name that is not an identifier", () => {
   assert.throws(
     () => editsFor(box, { type: "set_parameter", name: "width", value: "  " }),
-    /number or an expression/,
+    NUMBER_OR_AN_EXPRESSION,
   );
   assert.throws(
     () => editsFor(box, { type: "set_parameter", name: "2wide", value: 3 }),
-    /does not start with a digit/,
+    DOES_NOT_START_WITH,
   );
   assert.throws(
     () => editsFor(box, { type: "set_parameter", name: "my width", value: 3 }),
-    /letters, digits/,
+    LETTERS_DIGITS,
   );
 });
 
@@ -266,7 +275,7 @@ test("a construct feature can be the first feature, and a later extrude does not
         { features: [], rollbackIndex: 0 },
         { type: "add_feature", feature: { type: "fillet" } },
       ),
-    /no part yet/,
+    NO_PART_YET,
   );
   const features = [
     {
@@ -308,6 +317,6 @@ test("a primitive can be the first feature, and a fillet cannot", () => {
   assert.equal(insert.feature.id, "f1");
   assert.throws(
     () => editsFor(empty, { type: "add_feature", feature: { type: "fillet", radius: 1 } }),
-    /no part yet/,
+    NO_PART_YET,
   );
 });

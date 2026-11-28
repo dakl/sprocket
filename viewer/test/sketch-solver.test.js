@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 require("../vendor/planegcs.js");
 const { solve, entityStates } = require("../sketch-solver.js");
 
+const CANNOT_JOIN_LINE_AND = /cannot join a line and a line/;
+
 let gcs;
 test.before(async () => {
   gcs = await globalThis.Planegcs.createSolver();
@@ -240,7 +242,7 @@ test("a constraint the solver cannot use is an error that says why", () => {
     ],
     constraints: [{ kind: "tangent", a: "e1", b: "e2" }],
   };
-  assert.throws(() => solve(gcs, sketch), /cannot join a line and a line/);
+  assert.throws(() => solve(gcs, sketch), CANNOT_JOIN_LINE_AND);
 });
 
 test("fixing a circle holds its size as well as its centre", () => {

@@ -1,3 +1,5 @@
+const SKETCHER_BASED_ON_REVISION = /based on revision/;
+
 // The sketch editor: drawing tools, dimensions, constraints and dragging, on a
 // plane in the 3D view.
 //
@@ -87,7 +89,7 @@
     symmetric: "⇋",
   };
   const UNDO_LIMIT = 100;
-  const STALE = /based on revision/;
+  const STALE = SKETCHER_BASED_ON_REVISION;
   const copy = (value) => JSON.parse(JSON.stringify(value));
   const CONSTRAINTS = [
     "coincident",
@@ -1766,4 +1768,4 @@
   }
 
   root.createSketcher = createSketcher;
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

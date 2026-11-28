@@ -1,3 +1,5 @@
+const MODIFY_MM_SUFFIX = /\s*mm$/i;
+
 // The Modify tools' panels: which fields each tool asks for, and the feature
 // its values make. Pure functions with no DOM, so viewer/test/modify.test.js
 // runs them under node. index.html draws the fields and sends the feature.
@@ -476,9 +478,7 @@
 
   /// "2", "2.5" or "2.5 mm" as a number, NaN for anything else.
   function parseNumber(text) {
-    const cleaned = String(text)
-      .trim()
-      .replace(/\s*mm$/i, "");
+    const cleaned = String(text).trim().replace(MODIFY_MM_SUFFIX, "");
     return cleaned === "" ? Number.NaN : Number(cleaned);
   }
 
@@ -849,4 +849,4 @@
   } else {
     root.ViewerModify = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

@@ -1204,4 +1204,4 @@
   } else {
     root.SketchModel = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

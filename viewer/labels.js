@@ -125,4 +125,4 @@
   } else {
     root.FloatingLabels = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

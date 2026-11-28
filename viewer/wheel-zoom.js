@@ -64,4 +64,4 @@
   } else {
     root.WheelZoom = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

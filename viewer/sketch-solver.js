@@ -458,4 +458,4 @@
   } else {
     root.SketchSolver = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

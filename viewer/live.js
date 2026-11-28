@@ -42,4 +42,4 @@
   } else {
     root.ViewerLive = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

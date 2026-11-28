@@ -4,6 +4,21 @@ require("../vendor/planegcs.js");
 const model = require("../sketch-model.js");
 const { solve } = require("../sketch-solver.js");
 
+const ABOVE_ZERO = /above zero/;
+const ACROSS_LINE = /across a line/;
+const ALREADY_FIXED = /already fixed/;
+const CIRCLE_OR_ARC = /circle or arc/;
+const EXACTLY_TWO_LINES = /exactly two lines/;
+const SELECT_POINT = /Select a point/;
+const SELECT_POINT_AND_LINE = /Select a point and a line/;
+const SELECT_THE_SHAPES = /Select the shapes/;
+const TOO_BIG = /too big/;
+const TWO_CIRCLES_OR_ARCS = /two circles or arcs/;
+const TWO_LINES = /two lines/;
+const TWO_LINES_OR_TWO = /two lines, or two circles/;
+const TWO_POINTS = /two points/;
+const TWO_POINTS_AND_LINE = /two points and a line/;
+
 let gcs;
 test.before(async () => {
   gcs = await globalThis.Planegcs.createSolver();
@@ -136,13 +151,10 @@ test("constraintFor builds each constraint from the right selection and says wha
     b: "e3",
   });
   assert.deepEqual(model.constraintFor(sketch, "fix", ["e3"]), { kind: "fix", e: "e3" });
-  assert.throws(() => model.constraintFor(sketch, "coincident", ["e1"]), /two points/);
-  assert.throws(() => model.constraintFor(sketch, "parallel", ["e1", "e3"]), /two lines/);
-  assert.throws(
-    () => model.constraintFor(sketch, "equal", ["e1", "e3"]),
-    /two lines, or two circles/,
-  );
-  assert.throws(() => model.constraintFor(sketch, "tangent", ["e1", "e2"]), /circle or arc/);
+  assert.throws(() => model.constraintFor(sketch, "coincident", ["e1"]), TWO_POINTS);
+  assert.throws(() => model.constraintFor(sketch, "parallel", ["e1", "e3"]), TWO_LINES);
+  assert.throws(() => model.constraintFor(sketch, "equal", ["e1", "e3"]), TWO_LINES_OR_TWO);
+  assert.throws(() => model.constraintFor(sketch, "tangent", ["e1", "e2"]), CIRCLE_OR_ARC);
 });
 
 test("a suggested dimension carries the measured value, so accepting it moves nothing", () => {
@@ -283,17 +295,17 @@ test("point_on takes a point and a curve in either order, and the origin takes a
   });
   assert.throws(
     () => model.constraintFor(sketch, "point_on", ["e1.p0", "e1"]),
-    /Select a point and a line/,
+    SELECT_POINT_AND_LINE,
     "a line's own end is on it already",
   );
-  assert.throws(() => model.constraintFor(sketch, "point_on", ["e1", "e2"]), /Select a point/);
-  assert.throws(() => model.constraintFor(sketch, "point_on", ["e1.p0"]), /Select a point/);
+  assert.throws(() => model.constraintFor(sketch, "point_on", ["e1", "e2"]), SELECT_POINT);
+  assert.throws(() => model.constraintFor(sketch, "point_on", ["e1.p0"]), SELECT_POINT);
   assert.deepEqual(model.constraintFor(sketch, "coincident", ["origin", "e2.c"]), {
     kind: "coincident",
     a: "origin",
     b: "e2.c",
   });
-  assert.throws(() => model.constraintFor(sketch, "fix", ["origin"]), /already fixed/);
+  assert.throws(() => model.constraintFor(sketch, "fix", ["origin"]), ALREADY_FIXED);
   assert.equal(
     model.suggestDimension(sketch, ["origin", "e2.c"]).constraint.value,
     Math.hypot(20, 20),
@@ -578,9 +590,9 @@ test("a corner that cannot be rounded says why", () => {
   let sketch = model.addLine(model.emptySketch(), [0, 3], [0, 0]).sketch;
   sketch = model.addLine(sketch, [0, 0], [40, 0]).sketch;
   sketch = model.connect(sketch, "e1.p1", "e2.p0");
-  assert.throws(() => model.addFillet(sketch, "e1.p1", 5), /too big/);
-  assert.throws(() => model.addFillet(sketch, "e1.p0", 1), /exactly two lines/);
-  assert.throws(() => model.addFillet(sketch, "e1.p1", 0), /above zero/);
+  assert.throws(() => model.addFillet(sketch, "e1.p1", 5), TOO_BIG);
+  assert.throws(() => model.addFillet(sketch, "e1.p0", 1), EXACTLY_TWO_LINES);
+  assert.throws(() => model.addFillet(sketch, "e1.p1", 0), ABOVE_ZERO);
   assert.equal(model.suggestFilletRadius(sketch, "e1.p0"), null);
   assert.equal(
     model.suggestFilletRadius(sketch, "e1.p1"),
@@ -681,13 +693,13 @@ test("mirroring across a slanted line reflects across that line", () => {
 
 test("mirror refuses a pick that is not shapes plus a line, and the symmetric constraint wants two points and a line", () => {
   const sketch = mirrorFixture();
-  assert.throws(() => model.mirrorEntities(sketch, ["e3"], "e3"), /across a line/);
-  assert.throws(() => model.mirrorEntities(sketch, ["e1"], "e1"), /Select the shapes/);
+  assert.throws(() => model.mirrorEntities(sketch, ["e3"], "e3"), ACROSS_LINE);
+  assert.throws(() => model.mirrorEntities(sketch, ["e1"], "e1"), SELECT_THE_SHAPES);
   const made = model.constraintFor(sketch, "symmetric", ["e2.p0", "e1", "e2.p1"]);
   assert.deepEqual(made, { kind: "symmetric", a: "e2.p0", b: "e2.p1", e: "e1" });
   assert.throws(
     () => model.constraintFor(sketch, "symmetric", ["e2.p0", "e2.p1"]),
-    /two points and a line/,
+    TWO_POINTS_AND_LINE,
   );
 });
 
@@ -842,7 +854,7 @@ test("concentric and collinear are shorthands for coincident centres and points 
   assert.deepEqual(model.constraintsFor(sketch, "concentric", ["e1", "e2"]), [
     { kind: "coincident", a: "e1.c", b: "e2.c" },
   ]);
-  assert.throws(() => model.constraintsFor(sketch, "concentric", ["e1"]), /two circles or arcs/);
+  assert.throws(() => model.constraintsFor(sketch, "concentric", ["e1"]), TWO_CIRCLES_OR_ARCS);
   let lines = model.addLine(model.emptySketch(), [0, 0], [10, 0]).sketch;
   lines = model.addLine(lines, [12, 1], [20, 1]).sketch;
   const collinear = model.constraintsFor(lines, "collinear", ["e1", "e2"]);
@@ -860,6 +872,6 @@ test("concentric and collinear are shorthands for coincident centres and points 
     Math.hypot(first.p1[0] - first.p0[0], first.p1[1] - first.p0[1]);
   near(offLine(second.p0), 0);
   near(offLine(second.p1), 0);
-  assert.throws(() => model.constraintsFor(lines, "collinear", ["e1.p0", "e2"]), /two lines/);
+  assert.throws(() => model.constraintsFor(lines, "collinear", ["e1.p0", "e2"]), TWO_LINES);
   assert.equal(model.constraintsFor(lines, "horizontal", ["e1"])[0].kind, "horizontal");
 });

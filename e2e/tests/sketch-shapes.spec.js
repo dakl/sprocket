@@ -5,6 +5,9 @@
 const { test, expect } = require("@playwright/test");
 const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
 
+const BUTTON_SLOT = /^button.*"Slot:/;
+const SHOWN = /shown/;
+
 test.beforeEach(async ({ page, request }) => {
   await resetDocument(request, { features: [], rollback_index: 0 });
   await page.goto("/index.html");
@@ -197,7 +200,7 @@ test("an agent draws a slot through agent_pointer, clicking the button and the c
     action: "click",
     target: '#sketch-draw-panel [data-tool="slot"]',
   });
-  expect(answer.element).toMatch(/^button.*"Slot:/);
+  expect(answer.element).toMatch(BUTTON_SLOT);
   await expect.poll(async () => (await sketchState(page)).tool).toBe("slot");
   for (const uv of [
     [-10, 0],
@@ -210,5 +213,5 @@ test("an agent draws a slot through agent_pointer, clicking the button and the c
     ).toBe("canvas");
   }
   await expect.poll(() => entityCount(page)).toBe(6);
-  await expect(page.locator("#agent-pointer")).toHaveClass(/shown/);
+  await expect(page.locator("#agent-pointer")).toHaveClass(SHOWN);
 });

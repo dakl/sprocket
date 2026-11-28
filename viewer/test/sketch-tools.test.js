@@ -5,6 +5,11 @@ const model = require("../sketch-model.js");
 const tools = require("../sketch-tools.js");
 const { solve } = require("../sketch-solver.js");
 
+const BIGGER_THAN_THE_RADIUS = /bigger than the radius/;
+const LOCKED = /locked/;
+const NOTHING_IN_THE_WAY = /Nothing in the way/;
+const TWO_CROSSINGS = /two crossings/;
+
 let gcs;
 test.before(async () => {
   gcs = await globalThis.Planegcs.createSolver();
@@ -98,7 +103,7 @@ test("trim turns a circle crossed twice into the arc that is left", () => {
   solved(cut.sketch);
   // One crossing is not enough to cut a circle.
   const single = line(model.addCircle(model.emptySketch(), [0, 0], 10).sketch, [0, 0], [20, 0]);
-  assert.throws(() => tools.trimEntity(single, "e1", [0, 10]), /two crossings/);
+  assert.throws(() => tools.trimEntity(single, "e1", [0, 10]), TWO_CROSSINGS);
 });
 
 test("trim shortens an arc and splits it in the middle", () => {
@@ -138,7 +143,7 @@ test("trim shortens an arc and splits it in the middle", () => {
 test("trim refuses a projected reference", () => {
   const sketch = line(model.emptySketch(), [0, 0], [10, 0]);
   sketch.entities[0].reference = { sketch: "f1", entity: "e1" };
-  assert.throws(() => tools.trimEntity(sketch, "e1", [5, 0]), /locked/);
+  assert.throws(() => tools.trimEntity(sketch, "e1", [5, 0]), LOCKED);
 });
 
 test("extend runs a line on to the first shape in its way, and drops the joint at that end", () => {
@@ -161,7 +166,7 @@ test("extend runs a line on to the first shape in its way, and drops the joint a
   );
   solved(longer.sketch);
   // The other end looks the other way, where nothing is.
-  assert.throws(() => tools.extendEntity(sketch, "e1", [1, 0]), /Nothing in the way/);
+  assert.throws(() => tools.extendEntity(sketch, "e1", [1, 0]), NOTHING_IN_THE_WAY);
 });
 
 test("extend runs an arc along its circle to a line, not back into itself", () => {
@@ -222,7 +227,7 @@ test("offset of a circle is a concentric circle with its own radius", () => {
   assert.equal(byId(outside.sketch, "e2").r, 12);
   const inside = tools.offsetChain(sketch, "e1", 4);
   assert.equal(byId(inside.sketch, "e2").r, 6);
-  assert.throws(() => tools.offsetChain(sketch, "e1", 11), /bigger than the radius/);
+  assert.throws(() => tools.offsetChain(sketch, "e1", 11), BIGGER_THAN_THE_RADIUS);
   solved(outside.sketch);
 });
 

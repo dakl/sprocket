@@ -1,3 +1,7 @@
+const COLOUR_SHORT_HEX = /^[0-9a-f]{3}$/;
+const COLOUR_LONG_HEX = /^[0-9a-f]{6}$/;
+const COLOUR_HASH = /^#/;
+
 // The colour picker's rules: the palette, hex input, recent colours, and how a
 // face colour becomes an `appearances` list for the daemon's set_appearances.
 //
@@ -34,12 +38,12 @@
   function normaliseHex(text) {
     const value = String(text || "")
       .trim()
-      .replace(/^#/, "")
+      .replace(COLOUR_HASH, "")
       .toLowerCase();
-    if (/^[0-9a-f]{6}$/.test(value)) {
+    if (COLOUR_LONG_HEX.test(value)) {
       return `#${value}`;
     }
-    if (/^[0-9a-f]{3}$/.test(value)) {
+    if (COLOUR_SHORT_HEX.test(value)) {
       return (
         "#" +
         value
@@ -118,4 +122,4 @@
   } else {
     root.ViewerColours = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

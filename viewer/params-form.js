@@ -1,3 +1,5 @@
+const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
+
 // A parameter form generated from an op's JSON Schema, so a new op gets a form
 // the moment it registers and nobody hand-writes one per op.
 //
@@ -98,7 +100,7 @@
       } catch {
         // A bare word such as Z or XY is the common case for an axis or a
         // plane, and nobody should have to type the quotes.
-        if (/^[A-Za-z_]+$/.test(trimmed)) {
+        if (PARAMS_FORM_WORD.test(trimmed)) {
           return { value: trimmed };
         }
         return { error: `${field.name} is not valid JSON` };
@@ -213,4 +215,4 @@
   } else {
     root.ParamsForm = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

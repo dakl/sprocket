@@ -27,7 +27,7 @@ async function resetDocument(request, document) {
 }
 
 async function settled(page) {
-  await page.waitForFunction(() => window.__tcad?.idle);
+  await page.waitForFunction(() => globalThis.__tcad?.idle);
 }
 
 /// Waits for the camera to stop easing into a sketch plane. A click made while
@@ -35,7 +35,7 @@ async function settled(page) {
 /// still, so this does not guess from two readings that a slow machine can
 /// make equal before the move has begun.
 async function cameraStill(page) {
-  await page.waitForFunction(() => !window.__tcad.cameraMoving);
+  await page.waitForFunction(() => !globalThis.__tcad.cameraMoving);
 }
 
 module.exports = { rpc, resetDocument, settled, cameraStill };
