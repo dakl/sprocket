@@ -12,20 +12,10 @@ async function rpc(request, method, params = {}) {
 /// Puts the shared document to `document` ({features, rollback_index}), through
 /// the same edit API an agent uses. The server outlives the tests, so each one
 /// starts from here.
-///
-/// Body settings (name, colour, finish, group, shown, ghost) are keyed by body
-/// id and outlive a deleted feature, so a body with the same id in the next
-/// test would inherit them. They are cleared first, while their features exist.
+/// Deleting a feature also drops its body settings, so none carry over.
 async function resetDocument(request, document) {
   const current = await rpc(request, "get_document");
-  const types = new Map(current.features.map((feature) => [feature.id, feature.type]));
-  const settled = Object.keys(current.bodies || {}).filter((id) => types.has(id));
-  for (const reference of [false, true]) {
-    const ids = settled.filter((id) => (types.get(id) === "reference") === reference);
-    if (ids.length) await rpc(request, "set_visibility", { ids, visible: true, ghost: reference });
-  }
   const edits = [
-    ...settled.map((id) => ({ op: "set_body", id, name: null, color: null, material: null, group: null })),
     ...current.features.map((feature) => ({ op: "delete", id: feature.id })).reverse(),
     ...document.features.map((feature) => ({ op: "insert", feature })),
     { op: "set_rollback", index: document.rollback_index },

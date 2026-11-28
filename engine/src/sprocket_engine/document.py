@@ -295,7 +295,10 @@ class Document:
         self.appearances = list(appearances or [])
         # Settings per body, keyed by body id:
         # {"name", "color", "visible", "ghost", "material", "group"}.
-        self.bodies = dict(bodies or {})
+        # An entry with no feature of that id is left over from a delete made
+        # before deletes dropped it, so it is dropped here.
+        ids = {feature.get("id") for feature in self.features}
+        self.bodies = {key: value for key, value in (bodies or {}).items() if key in ids}
         self.revision = revision
         self.log = list(log or [])
         self.path = Path(path) if path else None
@@ -723,6 +726,10 @@ class Document:
                 "still reference it"
             )
         del self.features[index]
+        # A body's settings are keyed by the id of the feature that starts it. Left
+        # behind, they would dress the next feature to get that id. Undo brings
+        # them back, since the snapshot holds the bodies table.
+        self.bodies.pop(feature_id, None)
         if index < self.rollback_index:
             self.rollback_index -= 1
         return {"feature_id": feature_id, "index": index}
