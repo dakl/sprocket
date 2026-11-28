@@ -634,10 +634,6 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
   /** Waits until the tree has redrawn e9 at `depth`, then the rows are where they will stay. */
   const e9At = (depth) => expect(row("e9")).toHaveCSS("padding-left", `${6 + depth * 14}px`);
 
-  // resetDocument keeps the bodies table, so a group from an earlier test could linger.
-  await rpc(request, "apply_edit", {
-    edits: ["f2", "e9"].map((id) => ({ op: "set_body", id, group: null })),
-  });
   await expect.poll(groups).toEqual([null, null]);
   await e9At(2);
 
