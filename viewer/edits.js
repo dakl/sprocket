@@ -17,6 +17,7 @@
     "update_sketch_entities",
     "update_feature",
     "set_body",
+    "rename_group",
     "set_parameter",
     "new_document",
   ];
@@ -122,6 +123,19 @@
         fail("set_body needs name, color, material or group");
       }
       return [edit];
+    },
+
+    /// Renames a body group: one set_body per body in it, sent as one batch, so
+    /// it is one undo step. Renaming onto an existing group merges the two.
+    rename_group(state, message) {
+      require_(message, "ids", "group");
+      if (typeof message.group !== "string" || !message.group.trim()) {
+        fail("a group name must not be empty");
+      }
+      if (!Array.isArray(message.ids) || !message.ids.length) {
+        fail("rename_group needs the ids of the group's bodies");
+      }
+      return message.ids.map((id) => ({ op: "set_body", id, group: message.group.trim() }));
     },
 
     set_rollback(state, message) {

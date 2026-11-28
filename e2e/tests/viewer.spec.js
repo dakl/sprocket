@@ -593,6 +593,21 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
   await page.keyboard.press("Meta+z");
   await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].visible).toBe(true);
 
+  // The group row's menu renames the group.
+  await groupRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename group…" }).click();
+  await expect(page.locator("#group-name")).toHaveValue("Shell");
+  await page.locator("#group-name").fill("Outer");
+  await page.locator("#group-name").press("Enter");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe("Outer");
+  const renamedRow = page
+    .locator(".browser-row")
+    .filter({ has: page.locator(".browser-label", { hasText: /^Outer$/ }) });
+  await expect(renamedRow).toHaveCount(1);
+  await page.mouse.click(640, 790);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].group).toBe("Shell");
+
   // Undo takes it out again: it is an ordinary edit.
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");

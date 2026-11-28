@@ -107,6 +107,15 @@ test("set_body passes a group, and null takes the body out of it", () => {
   ]);
 });
 
+test("rename_group sets the new name on every body in the group, as one batch", () => {
+  assert.deepEqual(editsFor(box, { type: "rename_group", ids: ["f2", "f4"], group: " Arm " }), [
+    { op: "set_body", id: "f2", group: "Arm" },
+    { op: "set_body", id: "f4", group: "Arm" },
+  ]);
+  assert.throws(() => editsFor(box, { type: "rename_group", ids: ["f2"], group: " " }), /must not be empty/);
+  assert.throws(() => editsFor(box, { type: "rename_group", ids: [], group: "Arm" }), /needs the ids/);
+});
+
 test("set_body passes only the fields given", () => {
   assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", color: "#ff0000" }), [
     { op: "set_body", id: "f2", color: "#ff0000" },

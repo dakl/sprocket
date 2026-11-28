@@ -3320,6 +3320,7 @@
               label: body.group,
               visible: allShown,
               onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((item) => item.id), visible: !allShown }),
+              onContextMenu: (event) => openGroupRowMenu(event.clientX, event.clientY, body.group, members),
             });
             if (collapsedGroups.has(key)) continue;
             for (const member of members) addBodyRow(member, 3);
@@ -3988,7 +3989,9 @@
     const colourPopoverEl = document.getElementById("colour-popover");
     const groupPopoverEl = document.getElementById("group-popover");
     const groupNameEl = document.getElementById("group-name");
-    let groupTarget = null; // the body the group popover names a group for
+    // What the group popover's name goes to: {body} for a new group, or
+    // {group, ids} to rename a group.
+    let groupTarget = null;
     const colourHexEl = document.getElementById("colour-hex");
     const colourNativeEl = document.getElementById("colour-native");
     const RIGHT_CLICK_SLOP = 4; // pixels the pointer may move and still count as a click
@@ -4028,20 +4031,33 @@
     }
 
     function openGroupPopover(x, y, body) {
+      showGroupPopover(x, y, { body }, "New group for " + body.name, "");
+    }
+
+    /// The group row's menu.
+    function openGroupRowMenu(x, y, group, members) {
+      openMenu(x, y, group, [
+        { label: "Rename group…", action: () => showGroupPopover(x, y, { group, ids: members.map((body) => body.id) }, "Rename " + group, group) },
+      ]);
+    }
+
+    function showGroupPopover(x, y, target, title, value) {
       closeMenus();
-      groupTarget = body;
-      groupPopoverEl.querySelector(".popover-title").textContent = "New group for " + body.name;
-      groupNameEl.value = "";
+      groupTarget = target;
+      groupPopoverEl.querySelector(".popover-title").textContent = title;
+      groupNameEl.value = value;
       placeAt(groupPopoverEl, x, y);
       groupNameEl.focus();
+      groupNameEl.select();
     }
     groupPopoverEl.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
       const name = groupNameEl.value.trim();
-      const body = groupTarget;
-      if (!name || !body) return;
+      const target = groupTarget;
+      if (!name || !target) return;
       closeMenus();
-      setBodyGroup(body, name);
+      if (target.body) setBodyGroup(target.body, name);
+      else if (name !== target.group) sendCommand({ type: "rename_group", ids: target.ids, group: name });
     });
 
     /// Shows `element` at (x, y), kept inside the window.
