@@ -89,8 +89,9 @@ THREAD_PROPERTIES = {
         "enum": ["square", "fade", "chamfer"],
         "description": (
             "modeled only. square stops the thread at a plane, fade runs it out over "
-            "a quarter turn, chamfer adds a 90 degree lead-in. Default square for a "
-            "hole, fade for a shaft."
+            "a quarter turn, chamfer adds a 90 degree lead-in at each end that opens "
+            "to the air (a shaft's free end, a hole's mouth) and squares the others. "
+            "Default square for a hole, fade for a shaft."
         ),
     },
 }
@@ -285,7 +286,41 @@ def thread_geometry(feature: dict[str, object], ctx: "Context") -> ThreadJson:
     return face_thread(faces[0], ThreadSpec.parse(label, feature))
 
 
-def _bolt(major: float, pitch: float, length: float, hand: Hand, ends: Ends) -> Shape:
+def chamfer_height(pitch: float) -> float:
+    """How far along the axis a chamfered bolt end tapers, mm: rim to core."""
+    return 0.1 + (INTERNAL_MINOR / 2 - CORE_PROUD) * pitch
+
+
+def open_ends(base: Shape, geometry: ThreadJson) -> tuple[bool, bool]:
+    """Whether the thread's start and its far end open to the air.
+
+    That is a shaft's free end or a hole's mouth, where a chamfer leads the
+    mating part in. A thread that stops at a shoulder, partway along its face,
+    or at a blind hole's floor does not open. Each end is probed just past it:
+    inside the core for a shaft, inside the wall for a hole.
+    """
+    start = Vector(*geometry["start"])
+    direction = Vector(*geometry["direction"])
+    helper = Vector(0, 0, 1) if abs(direction.Z) < 0.9 else Vector(1, 0, 0)  # noqa: PLR2004
+    pitch = geometry["pitch"]
+    radial = direction.cross(helper).normalized() * (
+        geometry["radius"] + (pitch if geometry["internal"] else -pitch)
+    )
+    step = 0.05
+    before = start - direction * step + radial
+    after = start + direction * (geometry["length"] + step) + radial
+    return (not base.is_inside(before), not base.is_inside(after))
+
+
+def _bolt(  # noqa: PLR0913
+    major: float,
+    pitch: float,
+    length: float,
+    hand: Hand,
+    ends: Ends,
+    *,
+    chamfer: tuple[bool, bool] = (True, True),
+) -> Shape:
     """A threaded rod along +Z from z = 0: bd_warehouse's ISO thread on a core.
 
     bd_warehouse builds the thread as one solid per turn, rooted at the ISO
@@ -333,12 +368,16 @@ def _bolt(major: float, pitch: float, length: float, hand: Hand, ends: Ends) -> 
     long = Pos(0, 0, -pitch) * core.fuse(thread)
     outer = major / 2 + 0.1
     keep = Cylinder(outer, length, align=BOTTOM)
-    if ends == "chamfer":
-        height = outer - core_radius
+    at_start, at_end = chamfer if ends == "chamfer" else (False, False)
+    if at_start or at_end:
+        height = chamfer_height(pitch)
         cone = Cone(core_radius, outer, height, align=BOTTOM)
-        far_end = Plane(origin=(0, 0, length), z_dir=(0, 0, -1))
-        middle = Pos(0, 0, height) * Cylinder(outer, length - 2 * height, align=BOTTOM)
-        keep = middle.fuse(cone, far_end * cone)
+        plain = length - height * (at_start + at_end)
+        keep = Pos(0, 0, height if at_start else 0) * Cylinder(outer, plain, align=BOTTOM)
+        if at_start:
+            keep = keep.fuse(cone)
+        if at_end:
+            keep = keep.fuse(Plane(origin=(0, 0, length), z_dir=(0, 0, -1)) * cone)
     trimmed = long.intersect(keep)
     pieces = trimmed if isinstance(trimmed, list) else [trimmed]
     if len(pieces) != 1 or pieces[0] is None:
@@ -346,11 +385,11 @@ def _bolt(major: float, pitch: float, length: float, hand: Hand, ends: Ends) -> 
     return pieces[0]
 
 
-def _tap(length: float, spec: ThreadSpec) -> Shape:
+def _tap(length: float, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
     """The space an internal thread leaves, in the thread's own frame.
 
-    That is a bolt of the same size, plus a 90 degree lead-in at each end for
-    `chamfer`.
+    That is a bolt of the same size, plus for `chamfer` a 90 degree lead-in at
+    each end that opens to the air (see `open_ends`).
 
     bd_warehouse's own internal thread fused into a hole lost turns or most of its
     teeth above M3 x 4; cutting with an external form came out whole every time.
@@ -358,12 +397,15 @@ def _tap(length: float, spec: ThreadSpec) -> Shape:
     major = spec.major + spec.clearance
     ends = spec.ends or "square"
     tap = _bolt(major, spec.pitch, length, spec.hand, "square" if ends == "chamfer" else ends)
-    if ends == "chamfer":
-        core = major / 2 - (INTERNAL_MINOR / 2 - CORE_PROUD) * spec.pitch
-        lead_in = Cone(major / 2, core, major / 2 - core, align=BOTTOM)
-        far_end = Plane(origin=(0, 0, length), z_dir=(0, 0, -1))
-        tap = tap.fuse(lead_in, far_end * lead_in)
-    return tap
+    if ends != "chamfer":
+        return tap
+    core = major / 2 - (INTERNAL_MINOR / 2 - CORE_PROUD) * spec.pitch
+    lead_in = Cone(major / 2, core, major / 2 - core, align=BOTTOM)
+    far_end = Plane(origin=(0, 0, length), z_dir=(0, 0, -1))
+    leads = [
+        cone for cone, wanted in zip((lead_in, far_end * lead_in), chamfer, strict=True) if wanted
+    ]
+    return tap.fuse(*leads) if leads else tap
 
 
 def modeled(base: Shape, geometry: ThreadJson, spec: ThreadSpec) -> Shape:
@@ -373,11 +415,26 @@ def modeled(base: Shape, geometry: ThreadJson, spec: ThreadSpec) -> Shape:
     """
     length = geometry["length"]
     place = Plane(origin=Vector(*geometry["start"]), z_dir=Vector(*geometry["direction"]))
+    # A chamfer leads a mating part in, so it goes only where one enters.
+    chamfer = open_ends(base, geometry) if spec.ends == "chamfer" else (False, False)
     if geometry["internal"]:
-        return base.cut(place * _tap(length, spec))
-    # Square ends on a full-length shaft once left an invalid solid, so a shaft
-    # fades unless asked otherwise.
-    bolt = _bolt(spec.major - spec.clearance, spec.pitch, length, spec.hand, spec.ends or "fade")
+        return base.cut(place * _tap(length, spec, chamfer))
+    need = chamfer_height(spec.pitch) * sum(chamfer)
+    if length <= need:
+        raise ValueError(
+            f"thread {spec.label}: {length:g} mm is too short to chamfer; it needs "
+            f"more than {need:.2f} mm, or square ends"
+        )
+    # bd_warehouse's square ends on a full-length shaft once left an invalid
+    # solid, so a shaft fades unless asked otherwise.
+    bolt = _bolt(
+        spec.major - spec.clearance,
+        spec.pitch,
+        length,
+        spec.hand,
+        spec.ends or "fade",
+        chamfer=chamfer,
+    )
     die = Cylinder(geometry["radius"] + 1, length, align=BOTTOM).cut(bolt)
     return base.cut(place * die)
 

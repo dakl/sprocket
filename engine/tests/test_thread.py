@@ -5,7 +5,7 @@ import math
 import pytest
 
 from sprocket_engine.document import Document
-from sprocket_engine.ops.thread import thread_geometry
+from sprocket_engine.ops.thread import open_ends, thread_geometry
 from sprocket_engine.replay import replay
 from sprocket_engine.viewer_files import features_summary
 
@@ -326,3 +326,53 @@ def test_a_partial_chamfered_shaft_thread_leaves_the_shank_whole() -> None:
     assert len(part.solids()) == 1
     shank = math.pi * 2**2 * 4
     assert shank < part.volume < math.pi * 2**2 * 8
+
+
+def test_a_partial_shaft_thread_opens_only_at_the_free_end() -> None:
+    base = {"id": "t", "type": "thread", "base": "shaft", "face": SHAFT_FACE, "designation": "M4"}
+    _, ctx = build([*shaft(2), base])
+    shaft_part = ctx.results["shaft"]
+    assert open_ends(shaft_part, thread_geometry(base, ctx)) == (True, True)
+    partial = {**base, "length": 4}
+    assert open_ends(shaft_part, thread_geometry(partial, ctx)) == (True, False)
+
+
+def chamfer_cut(length: float | None) -> float:
+    """How much `ends: chamfer` takes off an M4 shaft thread, against square ends."""
+    base = {
+        "id": "t",
+        "type": "thread",
+        "base": "shaft",
+        "face": SHAFT_FACE,
+        "designation": "M4",
+        "modeled": True,
+        **({} if length is None else {"length": length}),
+    }
+    square, _ = build([*shaft(2), {**base, "ends": "square"}])
+    chamfer, _ = build([*shaft(2), {**base, "ends": "chamfer"}])
+    assert chamfer.is_valid
+    return square.volume - chamfer.volume
+
+
+def test_a_partial_shaft_thread_is_chamfered_only_at_the_free_end() -> None:
+    # A chamfer at the inner end cut a groove into the shank.
+    pytest.importorskip("bd_warehouse")
+    one_end, both_ends = chamfer_cut(4), chamfer_cut(None)
+    assert one_end > 0
+    assert both_ends == pytest.approx(2 * one_end, rel=0.25)
+
+
+def test_a_thread_too_short_to_chamfer_is_refused() -> None:
+    pytest.importorskip("bd_warehouse")
+    thread = {
+        "id": "t",
+        "type": "thread",
+        "base": "shaft",
+        "face": SHAFT_FACE,
+        "designation": "M4",
+        "modeled": True,
+        "length": 0.4,
+        "ends": "chamfer",
+    }
+    with pytest.raises(ValueError, match="too short to chamfer; it needs more than 0.44 mm"):
+        build([*shaft(2), thread])

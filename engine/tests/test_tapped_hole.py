@@ -6,6 +6,7 @@ import pytest
 from build123d import Part
 
 from sprocket_engine.document import Document
+from sprocket_engine.ops.thread import open_ends
 from sprocket_engine.replay import Context, ReplayError, replay
 from sprocket_engine.viewer_files import features_summary
 
@@ -74,3 +75,50 @@ def test_a_modeled_tapped_through_hole_is_one_valid_solid() -> None:
     nominal = 20 * 10 * 6 - 2 * math.pi * 2**2 * 6
     drilled = 20 * 10 * 6 - 2 * math.pi * 1.65**2 * 6
     assert nominal < part.volume < drilled
+
+
+def test_a_modeled_blind_tapped_hole_is_one_valid_solid() -> None:
+    # The tap's square end lies on the hole's flat floor.
+    pytest.importorskip("bd_warehouse")
+    part, _, _ = build([*PLATE, tapped(depth=4, thread={"designation": "M4", "modeled": True})])
+    assert part.is_valid
+    assert len(part.solids()) == 1
+    nominal = 20 * 10 * 6 - 2 * math.pi * 2**2 * 4
+    drilled = 20 * 10 * 6 - 2 * math.pi * 1.65**2 * 4
+    assert nominal < part.volume < drilled
+
+
+def test_only_the_mouth_of_a_blind_hole_opens() -> None:
+    features = [*PLATE, tapped(depth=4, thread={"designation": "M4"})]
+    _, _, ctx = build(features)
+    for thread in threads(features):
+        assert open_ends(ctx.results["h"], thread) == (True, False)
+
+
+def test_both_ends_of_a_through_hole_open() -> None:
+    features = [*PLATE, tapped(through=True, thread={"designation": "M4"})]
+    _, _, ctx = build(features)
+    for thread in threads(features):
+        assert open_ends(ctx.results["h"], thread) == (True, True)
+
+
+def test_a_bore_split_by_a_slot_is_refused() -> None:
+    slot = [
+        {
+            "id": "ss",
+            "type": "sketch",
+            "plane": {"name": "XY", "offset": 4},
+            "rect": {"width": 20, "height": 6},
+        },
+        {
+            "id": "slot",
+            "type": "extrude",
+            "profile": "ss",
+            "base": "plate",
+            "mode": "cut",
+            "distance": -2,
+        },
+    ]
+    hole = {**tapped(through=True, thread={"designation": "M4"}), "base": "slot"}
+    with pytest.raises(ValueError, match="has 2 bore faces to tap, not one"):
+        build([*PLATE, *slot, hole])

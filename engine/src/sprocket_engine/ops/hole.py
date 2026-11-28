@@ -3,7 +3,7 @@
 import math
 from typing import TYPE_CHECKING
 
-from build123d import Align, Cone, Cylinder, Part, Plane, Shape, Vector
+from build123d import Align, Cone, Cylinder, Face, Part, Plane, Shape, Vector
 
 from .registry import register
 from .sketch import resolve_plane, sketch_entities
@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 # How close, in mm and as a cosine, a bore must sit to the hole it came from.
 ON_AXIS = 1e-6
+# How far, mm, a bore may run past the reach of its hole's tool.
+IN_REACH = 1e-3
 
 VECTOR3 = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
 DOWN = (Align.CENTER, Align.CENTER, Align.MAX)
@@ -106,7 +108,7 @@ SCHEMA = {
 }
 
 
-def _centres(feature: dict, ctx) -> list[tuple[Vector, Vector]]:
+def _centres(feature: dict, ctx: "Context") -> list[tuple[Vector, Vector]]:
     """Each hole as (centre, drilling direction) in world space."""
     if "points" in feature:
         direction = Vector(*feature.get("direction", (0, 0, -1))).normalized()
@@ -148,7 +150,7 @@ def _diameter(feature: dict) -> float:
     return round(spec.major - spec.pitch, 6)
 
 
-def _tool(feature: dict, depth: float):
+def _tool(feature: dict, depth: float) -> Shape:
     """One hole in its own frame: the surface at z = 0, drilled toward -Z."""
     radius = _diameter(feature) / 2
     tool = Cylinder(radius, depth, align=DOWN)
@@ -173,12 +175,7 @@ def _tool(feature: dict, depth: float):
 def apply(feature: dict, ctx: "Context") -> Part:
     """Drill the holes, and tap them when the feature has a `thread`."""
     base = ctx.results[feature["base"]]
-    if feature.get("through"):
-        depth = 2 * base.bounding_box().diagonal
-    elif "depth" in feature:
-        depth = feature["depth"]
-    else:
-        raise ValueError("a hole needs depth, or through: true")
+    depth = _depth(feature, base)
     shape = _tool(feature, depth)
     centres = _centres(feature, ctx)
     tools = [Plane(origin=centre, z_dir=-direction) * shape for centre, direction in centres]
@@ -187,7 +184,7 @@ def apply(feature: dict, ctx: "Context") -> Part:
     if spec is None:
         return result
     # Found even for a cosmetic thread, so a bore the wrong size fails here.
-    bores = _bore_threads(feature, result, centres, spec)
+    bores = _bore_threads(feature, result, centres, depth, spec)
     if not spec.modeled:
         return result
     threaded = result
@@ -196,28 +193,56 @@ def apply(feature: dict, ctx: "Context") -> Part:
     return checked(threaded, result, spec.label)
 
 
+def _depth(feature: dict, base: Shape) -> float:
+    """How far each hole's tool reaches from its centre, mm."""
+    if feature.get("through"):
+        return 2 * base.bounding_box().diagonal
+    if "depth" in feature:
+        return feature["depth"]
+    raise ValueError("a hole needs depth, or through: true")
+
+
 def _bore_threads(
     feature: dict,
     drilled: Shape,
     centres: list[tuple[Vector, Vector]],
+    depth: float,
     spec: ThreadSpec,
 ) -> list[ThreadJson]:
-    """The thread geometry of each hole's bore in the drilled part."""
+    """The thread geometry of each hole's bore in the drilled part.
+
+    A bore is an internal cylinder face of the drilled radius, on the hole's
+    axis and inside the reach of its tool, so a coaxial bore past it is left alone.
+    """
     radius = _diameter(feature) / 2
     found = []
     for centre, direction in centres:
-        for face in drilled.faces():
-            axis = bore(face)
-            if axis is None or not axis.internal or abs(axis.radius - radius) > ON_AXIS:
-                continue
-            offset = centre - axis.origin
-            off_axis = offset - axis.direction * offset.dot(axis.direction)
-            if abs(abs(axis.direction.dot(direction)) - 1) > ON_AXIS or off_axis.length > ON_AXIS:
-                continue
-            found.append(face_thread(face, spec, entry=centre))
-    if len(found) < len(centres):
-        raise ValueError(f"{spec.label}: found {len(found)} bores to tap for {len(centres)} holes")
+        mine = [
+            face for face in drilled.faces() if _is_bore(face, radius, centre, direction, depth)
+        ]
+        if len(mine) != 1:
+            where = ", ".join(f"{value:g}" for value in centre)
+            raise ValueError(
+                f"{spec.label}: the hole at ({where}) has {len(mine)} bore faces to tap, "
+                "not one. A slot or pocket across it splits the bore: tap each piece "
+                "with a thread op"
+            )
+        found.append(face_thread(mine[0], spec, entry=centre))
     return found
+
+
+def _is_bore(face: Face, radius: float, centre: Vector, direction: Vector, depth: float) -> bool:
+    axis = bore(face)
+    if axis is None or not axis.internal or abs(axis.radius - radius) > ON_AXIS:
+        return False
+    offset = centre - axis.origin
+    off_axis = offset - axis.direction * offset.dot(axis.direction)
+    if abs(abs(axis.direction.dot(direction)) - 1) > ON_AXIS or off_axis.length > ON_AXIS:
+        return False
+    reach = [
+        (axis.origin + axis.direction * v - centre).dot(direction) for v in (axis.v_min, axis.v_max)
+    ]
+    return min(reach) > -IN_REACH and max(reach) < depth + IN_REACH
 
 
 def hole_threads(feature: dict, ctx: "Context") -> list[ThreadJson]:
@@ -226,4 +251,5 @@ def hole_threads(feature: dict, ctx: "Context") -> list[ThreadJson]:
     if spec is None or spec.modeled:
         return []
     centres = _centres(feature, ctx)
-    return _bore_threads(feature, ctx.results[feature["id"]], centres, spec)
+    depth = _depth(feature, ctx.results[feature["base"]])
+    return _bore_threads(feature, ctx.results[feature["id"]], centres, depth, spec)
