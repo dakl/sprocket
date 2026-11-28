@@ -503,6 +503,14 @@
 
     .browser-row:hover { background: #2c2c2c; }
     .browser-row.selected { background: #33443c; }
+    /* Dragging a body row: the row being dragged, and the row it would drop on. */
+    .browser-row.drag-source { opacity: 0.45; }
+    .browser-row.drop-target { background: #2f5d8a; outline: 1px solid #5bb8e0; outline-offset: -1px; }
+    #drag-label {
+      position: fixed; z-index: 40; pointer-events: none; display: none;
+      background: rgba(36, 36, 36, 0.95); border: 1px solid #5bb8e0; border-radius: 4px;
+      color: #eee; font: 12px -apple-system, sans-serif; padding: 2px 8px;
+    }
 
     .browser-caret {
       flex: 0 0 auto;
@@ -753,6 +761,7 @@
     <button id="section-flip">Flip</button>
   </div>
   <div id="context-menu" role="menu"></div>
+  <div id="drag-label"></div>
   <div id="group-popover" role="dialog" aria-label="Body group">
     <div class="popover-title"></div>
     <form><input type="text" id="group-name" placeholder="Group name" aria-label="Group name" /><button type="submit">Set</button></form>
@@ -3179,6 +3188,87 @@
       renderBrowser();
     }
 
+    // Drag and drop of body rows. Pointer events rather than HTML5 drag, which
+    // behaves differently inside the app's WKWebView. A press that moves less
+    // than DRAG_START pixels stays a click. A drop is one move_to_group gesture:
+    //   on a group row       the body joins that group
+    //   on a lone body row   both bodies go into a new group, named in the popover
+    //   on the Bodies row    the body leaves its group
+    const DRAG_START = 5;
+    const dragLabelEl = document.getElementById("drag-label");
+    let bodyDrag = null; // {body, x, y, row, started, target, targetKey}
+    let swallowClick = false;
+
+    /// What dropping `body` on `row` would do, or null when it does nothing.
+    function dropAction(body, row) {
+      const target = row && row.__drop;
+      if (!target) return null;
+      if (target.kind === "group" && target.group !== body.group) {
+        return () => sendCommand({ type: "move_to_group", ids: [body.id], group: target.group });
+      }
+      if (target.kind === "body" && target.body.id !== body.id) {
+        if (target.body.group) {
+          if (target.body.group === body.group) return null;
+          return () => sendCommand({ type: "move_to_group", ids: [body.id], group: target.body.group });
+        }
+        return (x, y) => showGroupPopover(x, y, { ids: [target.body.id, body.id], group: null }, "New group for " + target.body.name + " and " + body.name, "");
+      }
+      if (target.kind === "ungroup" && body.group) {
+        return () => sendCommand({ type: "move_to_group", ids: [body.id], group: null });
+      }
+      return null;
+    }
+
+    function startBodyDrag(event, body, row) {
+      if (event.button !== 0 || body.reference) return;
+      bodyDrag = { body, x: event.clientX, y: event.clientY, row, started: false, target: null };
+    }
+
+    window.addEventListener("pointermove", (event) => {
+      if (!bodyDrag) return;
+      if (!bodyDrag.started) {
+        if (Math.hypot(event.clientX - bodyDrag.x, event.clientY - bodyDrag.y) < DRAG_START) return;
+        bodyDrag.started = true;
+        bodyDrag.row.classList.add("drag-source");
+        dragLabelEl.textContent = bodyDrag.body.name;
+        dragLabelEl.style.display = "block";
+      }
+      dragLabelEl.style.left = event.clientX + 12 + "px";
+      dragLabelEl.style.top = event.clientY + 8 + "px";
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      const row = under && under.closest(".browser-row");
+      const target = dropAction(bodyDrag.body, row) ? row : null;
+      if (target !== bodyDrag.target) {
+        if (bodyDrag.target) bodyDrag.target.classList.remove("drop-target");
+        if (target) target.classList.add("drop-target");
+        bodyDrag.target = target;
+        bodyDrag.targetKey = target ? target.__dropKey : null;
+      }
+    });
+
+    window.addEventListener("pointerup", (event) => {
+      if (!bodyDrag) return;
+      const drag = bodyDrag;
+      bodyDrag = null;
+      if (!drag.started) return;
+      // The click that follows this release is the end of a drag, not a pick.
+      swallowClick = true;
+      setTimeout(() => (swallowClick = false), 0);
+      drag.row.classList.remove("drag-source");
+      if (drag.target) drag.target.classList.remove("drop-target");
+      dragLabelEl.style.display = "none";
+      const action = drag.target && dropAction(drag.body, drag.target);
+      if (action) action(event.clientX, event.clientY);
+    });
+
+    window.addEventListener("click", (event) => {
+      if (swallowClick) {
+        event.stopPropagation();
+        event.preventDefault();
+        swallowClick = false;
+      }
+    }, true);
+
     function renderBrowser() {
       const tree = document.getElementById("browser-tree");
       tree.innerHTML = "";
@@ -3219,6 +3309,25 @@
           swatch.value = options.color || "#" + PART_COLOUR.toString(16).padStart(6, "0");
           swatch.addEventListener("change", () => options.onColor(swatch.value));
           row.appendChild(swatch);
+        }
+
+        // Drag and drop: `drop` says what the row takes, `dragBody` what it carries.
+        // A new mesh redraws the tree mid-drag, so a drag in progress finds its
+        // rows again by key.
+        if (options.drop) {
+          row.__drop = options.drop;
+          row.__dropKey = options.drop.kind === "group" ? "group:" + options.drop.group : options.drop.kind === "body" ? "body:" + options.drop.body.id : options.drop.kind;
+        }
+        if (options.dragBody) row.addEventListener("pointerdown", (event) => startBodyDrag(event, options.dragBody, row));
+        if (bodyDrag && bodyDrag.started) {
+          if (options.dragBody && options.dragBody.id === bodyDrag.body.id) {
+            row.classList.add("drag-source");
+            bodyDrag.row = row;
+          }
+          if (row.__dropKey && row.__dropKey === bodyDrag.targetKey) {
+            row.classList.add("drop-target");
+            bodyDrag.target = row;
+          }
         }
 
         if (options.onContextMenu) {
@@ -3287,6 +3396,7 @@
         depth: 1,
         group: "bodies",
         label: "Bodies",
+        drop: { kind: "ungroup" },
         dim: !mesh,
         visible: Boolean(mesh) && bodyVisible,
         onToggle: () => {
@@ -3321,6 +3431,7 @@
               visible: allShown,
               onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((item) => item.id), visible: !allShown }),
               onContextMenu: (event) => openGroupRowMenu(event.clientX, event.clientY, body.group, members),
+              drop: { kind: "group", group: body.group },
             });
             if (collapsedGroups.has(key)) continue;
             for (const member of members) addBodyRow(member, 3);
@@ -3344,6 +3455,8 @@
           color: body.color,
           onColor: body.reference ? null : (color) => sendCommand({ type: "set_body", id: body.id, color }),
           onContextMenu: (event) => openBodyMenu(event.clientX, event.clientY, body),
+          dragBody: body.reference ? null : body,
+          drop: body.reference ? null : { kind: "body", body },
         });
       }
 
@@ -4057,6 +4170,7 @@
       if (!name || !target) return;
       closeMenus();
       if (target.body) setBodyGroup(target.body, name);
+      else if (target.group === null) sendCommand({ type: "move_to_group", ids: target.ids, group: name });
       else if (name !== target.group) sendCommand({ type: "rename_group", ids: target.ids, group: name });
     });
 

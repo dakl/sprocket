@@ -615,6 +615,77 @@ test("a body row's menu puts the body in a new group, the tree nests it, and exp
   await expect(groupRow).toHaveCount(0, SLOW);
 });
 
+test("dragging body rows makes a group, moves a body out of it, and each drop is one undo step", async ({
+  page,
+  request,
+}) => {
+  await rpc(request, "apply_edit", {
+    edits: [
+      { op: "insert", feature: { id: "s9", type: "sketch", plane: "XY", circle: { radius: 3, center: [40, 0] } } },
+      { op: "insert", feature: { id: "e9", type: "extrude", profile: "s9", distance: 5 } },
+    ],
+  });
+  const row = (/** @type {string} */ label) =>
+    page
+      .locator(".browser-row")
+      .filter({ has: page.locator(".browser-label", { hasText: new RegExp(`^${label}$`) }) });
+  await expect(row("e9")).toHaveCount(1);
+  const groups = async () => (await rpc(request, "get_bodies")).bodies.map((body) => body.group);
+  /** Waits until the tree has redrawn e9 at `depth`, then the rows are where they will stay. */
+  const e9At = (depth) => expect(row("e9")).toHaveCSS("padding-left", `${6 + depth * 14}px`);
+
+  // resetDocument keeps the bodies table, so a group from an earlier test could linger.
+  await rpc(request, "apply_edit", {
+    edits: ["f2", "e9"].map((id) => ({ op: "set_body", id, group: null })),
+  });
+  await expect.poll(groups).toEqual([null, null]);
+  await e9At(2);
+
+  /** Drags the row labelled `from` onto the row labelled `to`, in small steps. */
+  async function drag(from, to) {
+    // Rows are rebuilt when a new part arrives, so measure only once the viewer is idle.
+    await settled(page);
+    const start = await row(from).locator(".browser-label").boundingBox();
+    const end = await row(to).locator(".browser-label").boundingBox();
+    await page.mouse.move(start.x + 10, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 10, start.y + start.height / 2 + 8, { steps: 3 });
+    await page.mouse.move(end.x + 10, end.y + end.height / 2, { steps: 8 });
+    await expect(row(to)).toHaveClass(/drop-target/);
+    await page.mouse.up();
+  }
+
+  // A body dropped on a lone body: both go into a new group, named in the popover.
+  await drag("f2", "e9");
+  await page.locator("#group-name").fill("Plate");
+  await page.locator("#group-name").press("Enter");
+  await expect.poll(groups).toEqual(["Plate", "Plate"]);
+  await expect(row("Plate")).toHaveCount(1);
+  await e9At(3);
+
+  // A body dropped on the Bodies row leaves its group.
+  await drag("e9", "Bodies");
+  await expect.poll(groups).toEqual(["Plate", null]);
+  await e9At(2);
+
+  // A body dropped on a group row joins it.
+  await drag("e9", "Plate");
+  await expect.poll(groups).toEqual(["Plate", "Plate"]);
+
+  // Each drop is one undo step.
+  await page.mouse.click(640, 790);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups).toEqual(["Plate", null]);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups).toEqual(["Plate", "Plate"]);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups).toEqual([null, null]);
+
+  // A press without a drag still selects the body.
+  await row("f2").locator(".browser-label").click();
+  await expect(row("f2")).toHaveClass(/selected/);
+});
+
 test("the Sketches folder's eye hides every sketch, and a second click shows them", async ({
   page,
   request,
