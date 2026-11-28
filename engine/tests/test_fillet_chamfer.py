@@ -38,7 +38,7 @@ def document_with(op: str, selector: dict) -> dict:
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op):
+def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op) -> None:
     """An upstream edit can leave a stored selector matching nothing.
 
     Replaying it as a no-op gives back the part before the feature, which looks like
@@ -53,7 +53,7 @@ def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op):
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_landing_on_faces_says_so(op):
+def test_a_selector_landing_on_faces_says_so(op) -> None:
     """A selector that lands on faces says so.
 
     `edges` is a field name, not something the schema can enforce: a chain starting with `faces`

@@ -40,7 +40,7 @@ def drive(daemon, work):
                 anyio.create_task_group() as tasks,
             ):
 
-                async def serve():
+                async def serve() -> None:
                     await server.run(
                         server_read,
                         server_write,
@@ -64,7 +64,7 @@ def text_of(result) -> str:
     return "".join(part.text for part in result.content if isinstance(part, types.TextContent))
 
 
-def test_every_registered_op_is_callable_as_a_tool(daemon):
+def test_every_registered_op_is_callable_as_a_tool(daemon) -> None:
     """An op added later has to become agent-callable without editing the adapter.
 
     The generated list is the only thing that makes that true.
@@ -75,7 +75,7 @@ def test_every_registered_op_is_callable_as_a_tool(daemon):
     assert "render_view" in names
 
 
-def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon):
+def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon) -> None:
     """A generated tool hides `type` and `id`, which an agent should not set.
 
     `type` is fixed by the tool name, and an agent inventing unique ids across a long session
@@ -88,7 +88,7 @@ def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon):
     assert "base_revision" in fillet.input_schema["properties"]
 
 
-def test_every_op_tool_describes_what_the_op_does(daemon):
+def test_every_op_tool_describes_what_the_op_does(daemon) -> None:
     """Every tool has a description, taken from its schema.
 
     The descriptions came from the apply docstrings once, and add_boolean opened "Operands are
@@ -101,7 +101,7 @@ def test_every_op_tool_describes_what_the_op_does(daemon):
             assert tool.description == REGISTRY[tool.name[len("add_") :]].schema["description"]
 
 
-def test_adding_a_feature_names_it_and_reports_the_build(daemon):
+def test_adding_a_feature_names_it_and_reports_the_build(daemon) -> None:
     async def work(session):
         return await session.call_tool(
             "add_fillet",
@@ -116,7 +116,7 @@ def test_adding_a_feature_names_it_and_reports_the_build(daemon):
     assert built["built"]["volume"] < 12000.0
 
 
-def test_render_view_returns_the_image_itself(daemon):
+def test_render_view_returns_the_image_itself(daemon) -> None:
     """render_view returns the image itself, not a path.
 
     A path would be a file the agent may have no tool to read, and an agent that cannot see its
@@ -135,7 +135,7 @@ def test_render_view_returns_the_image_itself(daemon):
     assert json.loads(text_of(result))["width"] == 200
 
 
-def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon):
+def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon) -> None:
     """A stale revision is the agent's to fix.
 
     Raising it out of the tool call loses the daemon's payload, which is the only
@@ -157,7 +157,7 @@ def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon):
     assert payload["data"]["document"]["parameters"] == {"width": 40}
 
 
-def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon):
+def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon) -> None:
     async def work(session):
         return await session.call_tool("add_extrude", {"profile": "nope", "distance": 10})
 
@@ -166,7 +166,7 @@ def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon):
     assert "nope" in text_of(result)
 
 
-def test_the_document_is_untouched_by_a_preview(daemon, client):
+def test_the_document_is_untouched_by_a_preview(daemon, client) -> None:
     async def work(session):
         return await session.call_tool(
             "preview_feature",
@@ -189,7 +189,7 @@ def test_the_document_is_untouched_by_a_preview(daemon, client):
     ]
 
 
-def test_an_agent_can_read_the_selection_and_highlight_it(daemon):
+def test_an_agent_can_read_the_selection_and_highlight_it(daemon) -> None:
     async def work(session):
         picked = await session.call_tool("get_selection", {})
         shown = await session.call_tool("highlight", {"handles": ["f0"]})
@@ -203,7 +203,7 @@ def test_an_agent_can_read_the_selection_and_highlight_it(daemon):
     assert json.loads(text_of(shown))["handles"] == ["f0"]
 
 
-def test_the_client_finds_the_app_socket_and_follows_it_to_a_new_one(daemon):
+def test_the_client_finds_the_app_socket_and_follows_it_to_a_new_one(daemon) -> None:
     # A dead app leaves a file that refuses connections, and it is the newest.
     # A socket path over about 100 characters cannot be connected, and pytest's
     # tmp_path is longer.

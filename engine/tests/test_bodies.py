@@ -38,7 +38,7 @@ def bodies_of(features, settings=None):
     return part, with_settings(ctx.bodies, settings or {})
 
 
-def test_two_unjoined_extrudes_are_two_bodies_in_one_compound():
+def test_two_unjoined_extrudes_are_two_bodies_in_one_compound() -> None:
     part, bodies = bodies_of(CASE)
     assert [body["id"] for body in bodies] == ["case", "lid"]
     assert part.volume == pytest.approx(4000 + math.pi * 9 * 2)
@@ -47,7 +47,7 @@ def test_two_unjoined_extrudes_are_two_bodies_in_one_compound():
     assert all(a.is_same(b) for a, b in zip(part.faces(), expected, strict=True))
 
 
-def test_a_boolean_ends_its_tools_body():
+def test_a_boolean_ends_its_tools_body() -> None:
     joined = [
         *CASE,
         {
@@ -62,7 +62,7 @@ def test_a_boolean_ends_its_tools_body():
     assert [(body["id"], body["tip"]) for body in bodies] == [("case", "u")]
 
 
-def test_a_feature_on_an_older_chain_member_replaces_the_body_as_before():
+def test_a_feature_on_an_older_chain_member_replaces_the_body_as_before() -> None:
     fillet = {
         "id": "r",
         "type": "fillet",
@@ -93,7 +93,7 @@ def read_mesh(path):
     return header, colours
 
 
-def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path):
+def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
     lid_top = {
         "color": "#00ff00",
@@ -127,7 +127,7 @@ def read_mesh_after(export, part, bodies, appearances, tmp_path):
     return read_mesh(path)
 
 
-def test_step_carries_body_names_and_colours(tmp_path):
+def test_step_carries_body_names_and_colours(tmp_path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
     write_step(part, tmp_path / "part.step", bodies)
     children = import_step(tmp_path / "part.step").children
@@ -135,7 +135,7 @@ def test_step_carries_body_names_and_colours(tmp_path):
     assert tuple(children[0].color)[:3] == pytest.approx((1, 0, 0))
 
 
-def test_a_plain_one_body_step_is_not_relabelled(tmp_path):
+def test_a_plain_one_body_step_is_not_relabelled(tmp_path) -> None:
     part, bodies = bodies_of(CASE[:2])
     write_step(part, tmp_path / "with.step", bodies)
     write_step(part, tmp_path / "without.step")
@@ -146,7 +146,7 @@ def test_a_plain_one_body_step_is_not_relabelled(tmp_path):
     assert strip(tmp_path / "with.step") == strip(tmp_path / "without.step")
 
 
-def test_stl_per_body_and_3mf(tmp_path):
+def test_stl_per_body_and_3mf(tmp_path) -> None:
     _, bodies = bodies_of(CASE, SETTINGS)
     written = write_stl_dir(bodies, tmp_path)
     assert sorted(path.name for path in written) == ["Case.stl", "Lid.stl"]
@@ -156,7 +156,7 @@ def test_stl_per_body_and_3mf(tmp_path):
     assert mesher.mesh_count == 2
 
 
-def test_set_body_validates_and_undo_restores(tmp_path):
+def test_set_body_validates_and_undo_restores(tmp_path) -> None:
     document = Document(CASE)
     before = document.snapshot()
     document.apply_edits(
@@ -181,7 +181,7 @@ def test_set_body_validates_and_undo_restores(tmp_path):
         document.apply_edits([{"op": "set_body", "id": "case", "visible": True}], None, "test")
 
 
-def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path):
+def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -201,7 +201,7 @@ def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path):
         assert client.call("get_timeline")["timeline"] == timeline["timeline"]
 
 
-def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch):
+def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch) -> None:
     """The reply carries what a viewer needs to redraw the mesh it holds.
 
     The mesh has every body in it, so the viewer redraws from the one on
@@ -224,7 +224,10 @@ def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch)
         assert reply["view_only"] is True
         assert reply["base_revision"] == before
         assert reply["revision"] == before + 1
-        assert {body["id"]: body["visible"] for body in reply["bodies"]} == {"case": True, "lid": False}
+        assert {body["id"]: body["visible"] for body in reply["bodies"]} == {
+            "case": True,
+            "lid": False,
+        }
         assert builds == []
         assert client.call("get_bodies")["bodies"][1]["visible"] is False
         # An edit still rebuilds and says nothing of a view change.
@@ -232,7 +235,7 @@ def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch)
         assert "view_only" not in edit
 
 
-def test_cli_build_reports_bodies_and_writes_3mf(tmp_path):
+def test_cli_build_reports_bodies_and_writes_3mf(tmp_path) -> None:
     path = tmp_path / "two.sprocket"
     path.write_text(json.dumps({"features": CASE, "bodies": SETTINGS}))
     ok, output, _ = _build_document(
@@ -243,7 +246,7 @@ def test_cli_build_reports_bodies_and_writes_3mf(tmp_path):
     assert (tmp_path / "two.3mf").stat().st_size > 0
 
 
-def test_daemon_get_bodies_and_set_body(tmp_path):
+def test_daemon_get_bodies_and_set_body(tmp_path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -257,7 +260,7 @@ def test_daemon_get_bodies_and_set_body(tmp_path):
         assert client.call("get_bodies")["bodies"][1]["color"] == "#123456"
 
 
-def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_path):
+def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_path) -> None:
     from test_mcp import drive
 
     top = {
@@ -285,7 +288,7 @@ def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_pat
     assert json.loads(plane.content[0].text)["plane"]["origin"] == [0, 0, 10]
 
 
-def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_path):
+def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_path) -> None:
     top = {
         "color": "#00ff00",
         "select": {"select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}]},
@@ -304,7 +307,7 @@ def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_pat
 
 def test_get_face_appearance_names_the_entries_on_a_face_and_a_box_that_picks_it_alone(
     tmp_path,
-):
+) -> None:
     everything = {"color": "#00ff00", "select": {"select": [{"op": "faces"}]}}
     with (
         running({"features": CASE[:2]}, tmp_path) as daemon,

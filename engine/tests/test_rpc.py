@@ -17,13 +17,14 @@ from conftest import ALL_EDGES, EXTRUDE, SKETCH, running
 
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.rpc import STALE_REVISION, Client, Daemon, RpcError, Session
+from typing import Never
 
 
 def insert(feature, **params):
     return {"edits": [{"op": "insert", "feature": feature}], **params}
 
 
-def test_a_fillet_that_does_not_build_is_reported_as_a_failure(client):
+def test_a_fillet_that_does_not_build_is_reported_as_a_failure(client) -> None:
     """The edit is still accepted: a timeline is allowed an unbuildable tip.
 
     But a bare success is what sent an agent off measuring the part without
@@ -40,14 +41,14 @@ def test_a_fillet_that_does_not_build_is_reported_as_a_failure(client):
     assert result["built"] == {"ok": False, "failed_feature": "f1", "volume": 12000.0}
 
 
-def test_a_fillet_that_builds_reports_the_new_volume(client):
+def test_a_fillet_that_builds_reports_the_new_volume(client) -> None:
     good = {"id": "f1", "type": "fillet", "base": "e1", "radius": 3, "edges": ALL_EDGES}
     result = client.call("apply_edit", **insert(good))
     assert result["built"]["ok"] is True
     assert result["built"]["volume"] < 12000.0
 
 
-def test_preview_returns_no_measurements_when_the_feature_fails(client):
+def test_preview_returns_no_measurements_when_the_feature_fails(client) -> None:
     """A failed preview carries the reason and nothing else.
 
     A number beside `would_build: false` is a number somebody reads as the answer, so a failed
@@ -68,7 +69,7 @@ def test_preview_returns_no_measurements_when_the_feature_fails(client):
     assert client.call("get_document")["revision"] == 0
 
 
-def test_preview_does_not_change_the_document(client):
+def test_preview_does_not_change_the_document(client) -> None:
     good = {
         "id": "try",
         "type": "fillet",
@@ -83,7 +84,7 @@ def test_preview_does_not_change_the_document(client):
     ]
 
 
-def test_a_stale_edit_comes_back_with_the_current_document(client):
+def test_a_stale_edit_comes_back_with_the_current_document(client) -> None:
     """A stale-revision rejection carries what the client needs to rebase.
 
     One round trip, not two: the rejection carries what the client needs to rebase, so a losing
@@ -98,7 +99,7 @@ def test_a_stale_edit_comes_back_with_the_current_document(client):
     assert caught.value.data["document"]["parameters"] == {"width": 40}
 
 
-def test_a_parameter_change_rebuilds_the_part(client):
+def test_a_parameter_change_rebuilds_the_part(client) -> None:
     client.call("set_parameter", name="thickness", value=25)
     client.call(
         "apply_edit",
@@ -107,7 +108,7 @@ def test_a_parameter_change_rebuilds_the_part(client):
     assert client.call("measure")["volume"] == pytest.approx(40 * 30 * 25)
 
 
-def test_an_edit_is_saved_to_disk_before_the_reply(client, daemon):
+def test_an_edit_is_saved_to_disk_before_the_reply(client, daemon) -> None:
     """The file on disk is always the revision the reply names.
 
     A crashed app must lose nothing an agent did, so the file on disk is always the revision the
@@ -119,10 +120,10 @@ def test_an_edit_is_saved_to_disk_before_the_reply(client, daemon):
     assert saved["parameters"] == {"width": 40}
 
 
-def test_every_client_hears_about_an_edit(daemon):
+def test_every_client_hears_about_an_edit(daemon) -> None:
     heard = []
 
-    def note(method, params):
+    def note(method, params) -> None:
         heard.append({"method": method, "params": params})
 
     with (
@@ -139,32 +140,32 @@ def test_every_client_hears_about_an_edit(daemon):
     assert heard[0]["params"]["revision"] == 1
 
 
-def test_a_broken_feature_does_not_take_the_daemon_down(client):
+def test_a_broken_feature_does_not_take_the_daemon_down(client) -> None:
     with pytest.raises(RpcError):
         client.call("apply_edit", **insert({"id": "x", "type": "nonsense"}))
     assert client.call("ping")["ok"] is True
 
 
-def test_an_unknown_method_is_refused_by_name(client):
+def test_an_unknown_method_is_refused_by_name(client) -> None:
     with pytest.raises(RpcError, match="explode"):
         client.call("explode")
     assert "render_view" in client.call("list_methods")["methods"]
 
 
-def test_get_schemas_covers_every_registered_op(client):
+def test_get_schemas_covers_every_registered_op(client) -> None:
     from sprocket_engine.ops import REGISTRY
 
     assert set(client.call("get_schemas")) == set(REGISTRY)
 
 
-def test_an_empty_document_says_so_rather_than_failing_obscurely(tmp_path: Path):
+def test_an_empty_document_says_so_rather_than_failing_obscurely(tmp_path: Path) -> None:
     with running({"features": [], "rollback_index": 0}, tmp_path) as daemon:
         with Client(daemon.socket_path) as connected:
             with pytest.raises(RpcError, match="builds to nothing"):
                 connected.call("measure")
 
 
-def test_a_broken_feature_is_named_rather_than_called_no_geometry(tmp_path: Path):
+def test_a_broken_feature_is_named_rather_than_called_no_geometry(tmp_path: Path) -> None:
     """An invalid feature and an empty document both replay to nothing.
 
     Saying only "no geometry" sent an agent looking at its rollback index when
@@ -180,14 +181,14 @@ def test_a_broken_feature_is_named_rather_than_called_no_geometry(tmp_path: Path
                 connected.call("describe_geometry")
 
 
-def test_shutdown_removes_the_socket_file(daemon):
+def test_shutdown_removes_the_socket_file(daemon) -> None:
     """A leftover socket file makes the next start fail against nothing."""
     assert daemon.socket_path.exists()
     daemon.shutdown()
     assert not daemon.socket_path.exists()
 
 
-def test_a_socket_path_the_kernel_cannot_bind_says_which_limit_it_broke(tmp_path: Path):
+def test_a_socket_path_the_kernel_cannot_bind_says_which_limit_it_broke(tmp_path: Path) -> None:
     """Bind's own message is "AF_UNIX path too long", with no path in it."""
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps({"features": [], "rollback_index": 0}))
@@ -208,7 +209,7 @@ def set_distance(client, distance: float) -> None:
     )
 
 
-def test_undo_and_redo_step_through_edits(client):
+def test_undo_and_redo_step_through_edits(client) -> None:
     set_distance(client, 25)
     set_distance(client, 30)
 
@@ -222,7 +223,7 @@ def test_undo_and_redo_step_through_edits(client):
     assert distance_of_e1(client) == 25
 
 
-def test_a_new_edit_clears_redo(client):
+def test_a_new_edit_clears_redo(client) -> None:
     set_distance(client, 25)
     client.call("undo")
     set_distance(client, 40)
@@ -230,7 +231,7 @@ def test_a_new_edit_clears_redo(client):
     assert distance_of_e1(client) == 40
 
 
-def test_moving_the_rollback_bar_is_not_undoable(client):
+def test_moving_the_rollback_bar_is_not_undoable(client) -> None:
     """Cmd+Z after scrubbing the timeline must undo the last edit, not the scrub."""
     set_distance(client, 25)
     client.call("set_rollback", index=1)
@@ -238,7 +239,7 @@ def test_moving_the_rollback_bar_is_not_undoable(client):
     assert distance_of_e1(client) == 10
 
 
-def test_a_daemon_with_a_viewer_dir_writes_the_files_the_app_reads(tmp_path: Path):
+def test_a_daemon_with_a_viewer_dir_writes_the_files_the_app_reads(tmp_path: Path) -> None:
     """The Swift app opens the viewer from disk.
 
     After every change the daemon rewrites the mesh and the timeline beside it,
@@ -273,7 +274,9 @@ def test_a_daemon_with_a_viewer_dir_writes_the_files_the_app_reads(tmp_path: Pat
         shutil.rmtree(socket_dir, ignore_errors=True)
 
 
-def test_a_mesh_that_cannot_be_written_reaches_the_viewer_as_text(tmp_path: Path, monkeypatch):
+def test_a_mesh_that_cannot_be_written_reaches_the_viewer_as_text(
+    tmp_path: Path, monkeypatch
+) -> None:
     """The part builds, but the export refuses it.
 
     The daemon used to log that to stderr and leave the previous document's mesh on
@@ -282,7 +285,7 @@ def test_a_mesh_that_cannot_be_written_reaches_the_viewer_as_text(tmp_path: Path
     """
     from sprocket_engine import viewer_files
 
-    def refuse(_shape, _appearances=None, _bodies=None):
+    def refuse(_shape, _appearances=None, _bodies=None) -> Never:
         raise ValueError("tessellation disagrees with the B-rep")
 
     viewer_dir = tmp_path / "viewer"
@@ -324,7 +327,9 @@ def write_document(path: Path, features: list[dict]) -> Path:
     return path
 
 
-def test_opening_a_document_replaces_the_open_one_and_keeps_its_file_untouched(client, tmp_path):
+def test_opening_a_document_replaces_the_open_one_and_keeps_its_file_untouched(
+    client, tmp_path
+) -> None:
     other = write_document(tmp_path / "other.sprocket", [SKETCH])
     before = other.read_text()
     client.call("set_parameter", name="width", value=40)  # an undoable edit on the first document
@@ -340,7 +345,7 @@ def test_opening_a_document_replaces_the_open_one_and_keeps_its_file_untouched(c
     )
 
 
-def test_a_file_that_will_not_open_leaves_the_open_document_alone(client, tmp_path):
+def test_a_file_that_will_not_open_leaves_the_open_document_alone(client, tmp_path) -> None:
     broken = tmp_path / "broken.sprocket"
     broken.write_text("{ not json")
     with pytest.raises(RpcError, match="not valid JSON"):
@@ -352,14 +357,14 @@ def test_a_file_that_will_not_open_leaves_the_open_document_alone(client, tmp_pa
 
 
 @pytest.mark.parametrize("path", ["part.sprocket", "/tmp/part.txt", ""])  # noqa: S108
-def test_file_methods_want_an_absolute_sprocket_path(client, path):
+def test_file_methods_want_an_absolute_sprocket_path(client, path) -> None:
     with pytest.raises(RpcError):
         client.call("open_document", path=path)
     with pytest.raises(RpcError):
         client.call("save_as", path=path)
 
 
-def test_opening_announces_a_replacement_not_an_edit(daemon, tmp_path):
+def test_opening_announces_a_replacement_not_an_edit(daemon, tmp_path) -> None:
     other = write_document(tmp_path / "other.sprocket", [SKETCH])
     heard = []
     with Client(
@@ -373,7 +378,7 @@ def test_opening_announces_a_replacement_not_an_edit(daemon, tmp_path):
     assert heard[-1]["path"] == str(other)
 
 
-def test_a_new_document_is_empty_saved_and_never_overwrites(client, tmp_path):
+def test_a_new_document_is_empty_saved_and_never_overwrites(client, tmp_path) -> None:
     fresh = tmp_path / "fresh.sprocket"
     made = client.call("new_document", path=str(fresh))
     assert made["path"] == str(fresh)
@@ -384,7 +389,7 @@ def test_a_new_document_is_empty_saved_and_never_overwrites(client, tmp_path):
         client.call("new_document", path=str(fresh))
 
 
-def test_save_as_moves_autosave_to_the_new_file(client, tmp_path):
+def test_save_as_moves_autosave_to_the_new_file(client, tmp_path) -> None:
     original = tmp_path / "part.sprocket"
     copy = tmp_path / "copy.sprocket"
     client.call("save_as", path=str(copy))
@@ -395,7 +400,7 @@ def test_save_as_moves_autosave_to_the_new_file(client, tmp_path):
     assert Document.load(original).parameters == {}, "the first file is where it was left"
 
 
-def test_an_agent_cannot_swap_the_users_document():
+def test_an_agent_cannot_swap_the_users_document() -> None:
     """Opening and saving are the user's, through the app's menus.
 
     The agent's tools edit the open document and nothing else.
@@ -406,13 +411,13 @@ def test_an_agent_cannot_swap_the_users_document():
     assert not names & {"open_document", "new_document", "save_as"}
 
 
-def test_a_daemon_export_to_a_missing_directory_says_why(client, tmp_path):
+def test_a_daemon_export_to_a_missing_directory_says_why(client, tmp_path) -> None:
     target = tmp_path / "nowhere" / "part.step"
     with pytest.raises(RpcError, match="does not exist"):
         client.call("export", step=str(target))
 
 
-def test_resolve_plane_turns_a_face_reference_into_an_explicit_plane(client):
+def test_resolve_plane_turns_a_face_reference_into_an_explicit_plane(client) -> None:
     top = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
@@ -424,7 +429,7 @@ def test_resolve_plane_turns_a_face_reference_into_an_explicit_plane(client):
         client.call("resolve_plane", plane={"feature": "nope", "face": top})
 
 
-def test_preview_can_return_a_mesh_for_the_viewer(client):
+def test_preview_can_return_a_mesh_for_the_viewer(client) -> None:
     good = {
         "id": "try",
         "type": "fillet",
@@ -441,7 +446,7 @@ def test_preview_can_return_a_mesh_for_the_viewer(client):
     assert max(mesh["triangles"]) < len(mesh["vertices"]) // 3
 
 
-def test_face_edges_lists_the_edges_that_bound_a_face(client):
+def test_face_edges_lists_the_edges_that_bound_a_face(client) -> None:
     """Every face of the 40 x 30 x 10 box has four edges, and the top face's sit at z = 10."""
     geometry = client.call("describe_geometry")
     top = next(

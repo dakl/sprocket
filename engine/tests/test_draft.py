@@ -31,7 +31,7 @@ def top_size(part):
     return size.X, size.Y
 
 
-def test_a_negative_angle_leans_the_walls_outward():
+def test_a_negative_angle_leans_the_walls_outward() -> None:
     part, _ = build(
         [
             *BOX,
@@ -49,7 +49,7 @@ def test_a_negative_angle_leans_the_walls_outward():
     assert top_size(part) == pytest.approx((20 + grow, 10 + grow))
 
 
-def test_a_neutral_plane_on_the_top_face_keeps_the_top_and_grows_the_base():
+def test_a_neutral_plane_on_the_top_face_keeps_the_top_and_grows_the_base() -> None:
     neutral = {"feature": "box", "face": TOP}
     part, _ = build(
         [
@@ -68,7 +68,7 @@ def test_a_neutral_plane_on_the_top_face_keeps_the_top_and_grows_the_base():
     assert pytest.approx(20 + 20 * math.tan(math.radians(5))) == part.bounding_box().size.X
 
 
-def test_drafting_a_face_that_lies_in_the_pull_plane_fails_with_a_reason():
+def test_drafting_a_face_that_lies_in_the_pull_plane_fails_with_a_reason() -> None:
     with pytest.raises(ValueError, match="draft d failed"):
         build(
             [

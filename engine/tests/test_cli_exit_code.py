@@ -32,7 +32,7 @@ def _run(monkeypatch, argv: list[str]) -> int:
     return 0 if code is None else code
 
 
-def test_a_graceful_build_failure_exits_nonzero(tmp_path: Path, capsys, monkeypatch):
+def test_a_graceful_build_failure_exits_nonzero(tmp_path: Path, capsys, monkeypatch) -> None:
     """A cache dir that cannot be created still exits 1.
 
     A cache dir that cannot be created makes replay() raise before it reaches any feature, so
@@ -58,7 +58,7 @@ def test_a_graceful_build_failure_exits_nonzero(tmp_path: Path, capsys, monkeypa
     assert capsys.readouterr().err.startswith("error: ")
 
 
-def test_a_successful_build_exits_zero(tmp_path: Path, monkeypatch):
+def test_a_successful_build_exits_zero(tmp_path: Path, monkeypatch) -> None:
     code = _run(
         monkeypatch,
         [
@@ -77,7 +77,7 @@ def test_a_successful_build_exits_zero(tmp_path: Path, monkeypatch):
 
 def test_a_missing_document_is_a_readable_error_not_a_traceback(
     tmp_path: Path, capsys, monkeypatch
-):
+) -> None:
     code = _run(
         monkeypatch,
         [
@@ -120,7 +120,7 @@ def test_a_missing_document_is_a_readable_error_not_a_traceback(
 )
 def test_a_malformed_document_is_a_readable_error_not_a_traceback(
     tmp_path: Path, capsys, monkeypatch, document: str, expected: str
-):
+) -> None:
     document_path = tmp_path / "document.json"
     document_path.write_text(document)
 
@@ -132,7 +132,9 @@ def test_a_malformed_document_is_a_readable_error_not_a_traceback(
     assert "Traceback" not in stderr
 
 
-def test_a_binary_file_is_a_readable_error_not_a_traceback(tmp_path: Path, capsys, monkeypatch):
+def test_a_binary_file_is_a_readable_error_not_a_traceback(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
     """A binary file given as the document is a readable error.
 
     Picking an .stl or .step instead of the .json is an easy mistake. read_text raises
@@ -150,7 +152,7 @@ def test_a_binary_file_is_a_readable_error_not_a_traceback(tmp_path: Path, capsy
     assert "Traceback" not in stderr
 
 
-def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path):
+def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path) -> None:
     """`serve` answers a broken request with a readable message.
 
     `serve` swallows every exception into one response line, so a traceback there reached the
@@ -169,7 +171,7 @@ def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path):
 @pytest.mark.parametrize("flag", ["--step", "--stl"])
 def test_an_export_to_a_missing_directory_names_the_directory(
     tmp_path: Path, capsys, monkeypatch, flag
-):
+) -> None:
     target = tmp_path / "nowhere" / "part.out"
     code = _run(
         monkeypatch,
@@ -192,7 +194,7 @@ def test_an_export_to_a_missing_directory_names_the_directory(
 @pytest.mark.parametrize("flag", ["--step", "--stl"])
 def test_an_export_to_a_read_only_directory_says_permission_denied(
     tmp_path: Path, capsys, monkeypatch, flag
-):
+) -> None:
     locked = tmp_path / "locked"
     locked.mkdir()
     locked.chmod(0o500)

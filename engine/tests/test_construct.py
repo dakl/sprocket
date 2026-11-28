@@ -29,7 +29,7 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_construct_features_make_no_body_and_a_document_of_them_is_empty():
+def test_construct_features_make_no_body_and_a_document_of_them_is_empty() -> None:
     shape, failed, ctx = build_shape(
         [YZ_AT_X30, {"id": "p", "type": "point", "at": [1, 2, 3]}], 2, None
     )
@@ -40,7 +40,7 @@ def test_construct_features_make_no_body_and_a_document_of_them_is_empty():
     assert shape.volume == pytest.approx(12000)
 
 
-def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves():
+def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves() -> None:
     sketch = {
         "id": "s",
         "type": "sketch",
@@ -69,7 +69,7 @@ def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves():
     assert pytest.approx(12) == ctx.results["cut"].bounding_box().min.X
 
 
-def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature():
+def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature() -> None:
     top = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
@@ -100,7 +100,7 @@ def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature():
     assert pytest.approx((16, 17)) == (box.min.Z, box.max.Z)
 
 
-def test_mirror_across_a_plane_feature():
+def test_mirror_across_a_plane_feature() -> None:
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -113,7 +113,7 @@ def test_mirror_across_a_plane_feature():
     assert pytest.approx((4, 56)) == (box.min.X, box.max.X)
 
 
-def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it():
+def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it() -> None:
     hole_sketch = {
         "id": "hs",
         "type": "sketch",
@@ -158,7 +158,7 @@ def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it():
     assert xs == pytest.approx([0, 10, 10, 20])
 
 
-def test_a_construct_axis_is_a_pattern_direction():
+def test_a_construct_axis_is_a_pattern_direction() -> None:
     row = {
         "id": "row",
         "type": "pattern",
@@ -184,7 +184,7 @@ def test_a_construct_axis_is_a_pattern_direction():
     assert pytest.approx(6) == ctx.results["row"].bounding_box().max.Y
 
 
-def test_an_axis_that_does_not_resolve_fails_that_feature_by_name():
+def test_an_axis_that_does_not_resolve_fails_that_feature_by_name() -> None:
     bad = {
         "id": "a",
         "type": "axis",
@@ -211,7 +211,7 @@ def test_an_axis_that_does_not_resolve_fails_that_feature_by_name():
         build([*BOX, curved])
 
 
-def test_a_construct_feature_a_later_one_names_cannot_be_deleted():
+def test_a_construct_feature_a_later_one_names_cannot_be_deleted() -> None:
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -235,7 +235,7 @@ def test_a_construct_feature_a_later_one_names_cannot_be_deleted():
         document.apply_edits([{"op": "delete", "id": "box"}], None, "test")
 
 
-def test_the_viewer_files_describe_each_construct_feature():
+def test_the_viewer_files_describe_each_construct_feature() -> None:
     from sprocket_engine.viewer_files import features_summary
 
     features = [
@@ -265,7 +265,7 @@ def test_the_viewer_files_describe_each_construct_feature():
     assert entries["p"]["construct"] == {"kind": "point", "at": [1, 2, 3]}
 
 
-def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path):
+def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path) -> None:
     with running({"features": [], "rollback_index": 0}, tmp_path) as daemon:
         with Client(daemon.socket_path) as client:
             result = client.call(
@@ -296,7 +296,7 @@ def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path
 
 def test_pick_axis_names_a_cylindrical_face_and_a_circular_edge_by_the_body_they_are_on(
     tmp_path,
-):
+) -> None:
     post = [
         {
             "id": "hs",

@@ -104,7 +104,7 @@ def built(document):
     return replay(document.for_replay(), return_context=True)[1]
 
 
-def test_a_line_is_projected_to_where_the_planes_put_it():
+def test_a_line_is_projected_to_where_the_planes_put_it() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -123,7 +123,7 @@ def test_a_line_is_projected_to_where_the_planes_put_it():
     }
 
 
-def test_an_edge_that_runs_straight_at_the_plane_has_no_projection():
+def test_an_edge_that_runs_straight_at_the_plane_has_no_projection() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -131,7 +131,7 @@ def test_an_edge_that_runs_straight_at_the_plane_has_no_projection():
         project_edge(Edge.make_line((3, 4, 0), (3, 4, 9)), B3dPlane.XY)
 
 
-def test_a_slanted_line_projects_by_dropping_the_height():
+def test_a_slanted_line_projects_by_dropping_the_height() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -139,7 +139,7 @@ def test_a_slanted_line_projects_by_dropping_the_height():
     assert projected == {"kind": "line", "p0": [0.0, 0.0], "p1": [30.0, 40.0]}
 
 
-def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane():
+def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -153,7 +153,7 @@ def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane():
         project_edge(ring, B3dPlane.XZ)
 
 
-def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below():
+def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -167,7 +167,7 @@ def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below():
     assert down["r"] == 10
 
 
-def test_projecting_adds_a_locked_construction_entity_with_its_source():
+def test_projecting_adds_a_locked_construction_entity_with_its_source() -> None:
     doc = document()
     new_id = project(doc)
     added = entity(doc.features[1], new_id)
@@ -178,14 +178,14 @@ def test_projecting_adds_a_locked_construction_entity_with_its_source():
     assert added["p1"] == [-100, 0]
 
 
-def test_projecting_the_same_edge_twice_is_refused():
+def test_projecting_the_same_edge_twice_is_refused() -> None:
     doc = document()
     project(doc)
     with pytest.raises(DocumentError, match="already projected as 'e5'"):
         project(doc)
 
 
-def test_a_projected_entity_cannot_be_edited_only_removed():
+def test_a_projected_entity_cannot_be_edited_only_removed() -> None:
     doc = document()
     project(doc)
     with pytest.raises(DocumentError, match="locked"):
@@ -217,7 +217,7 @@ def test_a_projected_entity_cannot_be_edited_only_removed():
     assert all(item["id"] != "e5" for item in doc.features[1]["entities"])
 
 
-def test_the_dimension_to_the_outer_edge_survives_a_change_of_the_outer_width():
+def test_the_dimension_to_the_outer_edge_survives_a_change_of_the_outer_width() -> None:
     doc = document()
     reference = project(doc)
     doc.apply_edits(
@@ -286,7 +286,7 @@ def test_the_dimension_to_the_outer_edge_survives_a_change_of_the_outer_width():
     assert entity(doc.features[1], "e4")["p0"][0] == pytest.approx(-130)
 
 
-def test_a_reference_is_not_a_region_so_profiles_do_not_change():
+def test_a_reference_is_not_a_region_so_profiles_do_not_change() -> None:
     from sprocket_engine.ops.sketch import sketch_profiles
 
     doc = document()
@@ -295,7 +295,7 @@ def test_a_reference_is_not_a_region_so_profiles_do_not_change():
     assert sketch_profiles(doc.features[1]) == before
 
 
-def test_the_solver_holds_a_reference_still_while_the_rest_is_dragged():
+def test_the_solver_holds_a_reference_still_while_the_rest_is_dragged() -> None:
     from sprocket_engine import solver
 
     doc = document()
@@ -312,7 +312,7 @@ def test_the_solver_holds_a_reference_still_while_the_rest_is_dragged():
     assert entity(result["sketch"], "e5")["p1"] == [-100, 0]
 
 
-def test_distance_y_is_signed_from_a_to_b():
+def test_distance_y_is_signed_from_a_to_b() -> None:
     from sprocket_engine import solver
 
     sketch = {
@@ -330,7 +330,7 @@ def test_distance_y_is_signed_from_a_to_b():
     assert entity(result["sketch"], "e2")["p1"][1] == pytest.approx(-4)
 
 
-def test_a_source_that_no_longer_exists_names_the_reference():
+def test_a_source_that_no_longer_exists_names_the_reference() -> None:
     doc = document()
     project(doc)
     doc.features[1]["entities"][-1]["reference"] = {"sketch": "f1", "entity": "e9"}
@@ -339,14 +339,14 @@ def test_a_source_that_no_longer_exists_names_the_reference():
     assert caught.value.feature_id == "f2"
 
 
-def test_the_sketch_a_reference_names_cannot_be_deleted():
+def test_the_sketch_a_reference_names_cannot_be_deleted() -> None:
     doc = document()
     project(doc)
     with pytest.raises(DocumentError, match="still reference"):
         doc.apply_edits([{"op": "delete", "id": "f1"}], None, "test")
 
 
-def test_a_body_edge_is_projected_onto_a_sketch_above_it():
+def test_a_body_edge_is_projected_onto_a_sketch_above_it() -> None:
     doc = Document(
         [
             {
@@ -384,7 +384,7 @@ def test_a_body_edge_is_projected_onto_a_sketch_above_it():
     assert sorted([added["p0"], added["p1"]]) == [[20, -15], [20, 15]]
 
 
-def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path):
+def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path) -> None:
     with (
         running({"features": [OUTER, INNER], "rollback_index": 2}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -415,7 +415,7 @@ def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path):
             )
 
 
-def test_the_agent_tool_adds_a_reference(tmp_path):
+def test_the_agent_tool_adds_a_reference(tmp_path) -> None:
     from sprocket_engine import mcp_server
 
     assert "sketch_add_reference" in mcp_server.SKETCH_TOOL_NAMES
@@ -429,7 +429,7 @@ def test_the_agent_tool_adds_a_reference(tmp_path):
         assert "e5" in reply[0].text
 
 
-def test_the_viewer_files_draw_a_sketch_as_solved_around_its_references():
+def test_the_viewer_files_draw_a_sketch_as_solved_around_its_references() -> None:
     from sprocket_engine.replay import build_shape
     from sprocket_engine.viewer_files import features_summary
 

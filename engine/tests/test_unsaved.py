@@ -41,7 +41,7 @@ def last_change(listener):
     return [params for name, params in listener.seen if name == "document_changed"][-1]
 
 
-def test_an_edit_is_unsaved_and_leaves_the_file_alone(manual, client, listener):
+def test_an_edit_is_unsaved_and_leaves_the_file_alone(manual, client, listener) -> None:
     before = manual.session.document.path.read_bytes()
     client.call("apply_edit", edits=[TALLER])
     assert last_change(listener)["unsaved"] is True
@@ -49,14 +49,14 @@ def test_an_edit_is_unsaved_and_leaves_the_file_alone(manual, client, listener):
     assert manual.session.document.path.read_bytes() == before
 
 
-def test_undo_back_to_the_saved_state_is_not_unsaved(manual, client, listener):
+def test_undo_back_to_the_saved_state_is_not_unsaved(manual, client, listener) -> None:
     client.call("apply_edit", edits=[TALLER])
     client.call("undo")
     assert last_change(listener)["unsaved"] is False
     assert not manual.recovery_path.exists()
 
 
-def test_save_writes_the_file_and_clears_unsaved(manual, client, listener):
+def test_save_writes_the_file_and_clears_unsaved(manual, client, listener) -> None:
     client.call("apply_edit", edits=[TALLER])
     client.call("save")
     assert last_change(listener)["unsaved"] is False
@@ -66,7 +66,7 @@ def test_save_writes_the_file_and_clears_unsaved(manual, client, listener):
     assert last_change(listener)["unsaved"] is True
 
 
-def test_save_refuses_to_overwrite_a_file_changed_on_disk(manual, client):
+def test_save_refuses_to_overwrite_a_file_changed_on_disk(manual, client) -> None:
     client.call("apply_edit", edits=[TALLER])
     path = manual.session.document.path
     path.write_text(path.read_text() + "\n")
@@ -75,7 +75,9 @@ def test_save_refuses_to_overwrite_a_file_changed_on_disk(manual, client):
     assert client.call("get_file_status")["conflict"] is not None
 
 
-def test_unsaved_edits_are_copied_to_the_recovery_file_and_deleted_once_saved(manual, client):
+def test_unsaved_edits_are_copied_to_the_recovery_file_and_deleted_once_saved(
+    manual, client
+) -> None:
     client.call("apply_edit", edits=[TALLER])
     recovered = json.loads(manual.recovery_path.read_text())
     assert recovered["path"] == str(manual.session.document.path)
@@ -86,7 +88,7 @@ def test_unsaved_edits_are_copied_to_the_recovery_file_and_deleted_once_saved(ma
 
 def test_restore_recovery_puts_the_edits_back_unsaved_and_undoable(
     manual, client, listener, tmp_path
-):
+) -> None:
     client.call("apply_edit", edits=[TALLER])
     kept = tmp_path / "kept.json"
     kept.write_text(manual.recovery_path.read_text())
@@ -100,13 +102,13 @@ def test_restore_recovery_puts_the_edits_back_unsaved_and_undoable(
     assert client.call("get_document")["features"][1]["distance"] != 12
 
 
-def test_autosave_still_saves_every_edit(daemon, client, listener):
+def test_autosave_still_saves_every_edit(daemon, client, listener) -> None:
     client.call("apply_edit", edits=[TALLER])
     assert last_change(listener)["unsaved"] is False
     assert Document.load(daemon.session.document.path).features[1]["distance"] == 12
 
 
-def test_document_moved_follows_the_file_without_saving(manual, client, tmp_path):
+def test_document_moved_follows_the_file_without_saving(manual, client, tmp_path) -> None:
     client.call("apply_edit", edits=[TALLER])
     old = manual.session.document.path
     new = tmp_path / "renamed.sprocket"
@@ -124,13 +126,13 @@ def test_document_moved_follows_the_file_without_saving(manual, client, tmp_path
     assert not old.exists()
 
 
-def test_document_moved_refuses_a_path_that_does_not_exist(manual, client, tmp_path):
+def test_document_moved_refuses_a_path_that_does_not_exist(manual, client, tmp_path) -> None:
     with pytest.raises(RpcError, match="does not exist"):
         client.call("document_moved", path=str(tmp_path / "missing.sprocket"))
     assert client.call("get_file_status")["path"] == str(manual.session.document.path)
 
 
-def test_a_file_reloaded_from_disk_is_not_an_unsaved_edit(manual, client, listener):
+def test_a_file_reloaded_from_disk_is_not_an_unsaved_edit(manual, client, listener) -> None:
     path = manual.session.document.path
     rewritten = json.loads(path.read_text())
     rewritten["features"][1]["distance"] = 30
@@ -145,7 +147,7 @@ def test_a_file_reloaded_from_disk_is_not_an_unsaved_edit(manual, client, listen
 
 @pytest.mark.parametrize("content", [None, "not json", '{"path": null}'])
 @pytest.mark.usefixtures("manual")
-def test_restore_recovery_refuses_a_missing_or_broken_file(client, tmp_path, content):
+def test_restore_recovery_refuses_a_missing_or_broken_file(client, tmp_path, content) -> None:
     file = tmp_path / "recovery.bad.json"
     if content is not None:
         file.write_text(content)

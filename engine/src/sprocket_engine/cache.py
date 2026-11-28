@@ -116,7 +116,7 @@ def prune(cache_dir: Path, max_age: float = MAX_AGE_SECONDS, max_bytes: int = MA
 
 
 class BrepCache:
-    def __init__(self, cache_dir: Path):
+    def __init__(self, cache_dir: Path) -> None:
         self.cache_dir = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         resolved = cache_dir.resolve()

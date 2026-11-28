@@ -68,7 +68,7 @@ class StaleRevision(DocumentError):
     second round trip.
     """
 
-    def __init__(self, based_on: int, current: int):
+    def __init__(self, based_on: int, current: int) -> None:
         super().__init__(
             f"edit was based on revision {based_on}, but the document is at revision {current}"
         )
@@ -286,7 +286,7 @@ class Document:
         path: Path | None = None,
         appearances: list[dict] | None = None,
         bodies: dict | None = None,
-    ):
+    ) -> None:
         self.features = list(features or [])
         self.rollback_index = len(self.features) if rollback_index is None else rollback_index
         self.parameters = dict(parameters or {})

@@ -18,7 +18,7 @@ def build(features):
 @pytest.mark.parametrize(
     ("keep", "volume", "bottom", "top"), [("above", 1200, 4, 10), ("below", 800, 0, 4)]
 )
-def test_keep_one_side_of_the_plane(keep, volume, bottom, top):
+def test_keep_one_side_of_the_plane(keep, volume, bottom, top) -> None:
     part, ctx = build(
         [
             *BOX,
@@ -37,7 +37,7 @@ def test_keep_one_side_of_the_plane(keep, volume, bottom, top):
     assert [body["id"] for body in ctx.bodies] == ["box"], "a split continues its base's body"
 
 
-def test_both_halves_have_their_own_cut_face():
+def test_both_halves_have_their_own_cut_face() -> None:
     part, _ = build(
         [
             *BOX,
@@ -54,7 +54,7 @@ def test_both_halves_have_their_own_cut_face():
     assert not any(a.is_same(b) for a in first.faces() for b in second.faces())
 
 
-def test_a_plane_that_misses_the_body_is_refused():
+def test_a_plane_that_misses_the_body_is_refused() -> None:
     with pytest.raises(ValueError, match="does not cross 'box'"):
         build(
             [

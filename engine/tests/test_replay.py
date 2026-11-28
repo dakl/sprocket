@@ -14,33 +14,33 @@ RECT_EXTRUDE = json.loads(
 )
 
 
-def test_unknown_op_type_raises():
+def test_unknown_op_type_raises() -> None:
     document = {"features": [{"id": "f1", "type": "not_a_real_op"}]}
     with pytest.raises(ReplayError, match="unknown op type"):
         replay(document)
 
 
-def test_invalid_feature_raises():
+def test_invalid_feature_raises() -> None:
     document = {"features": [{"id": "f1", "type": "sketch", "plane": "XY"}]}  # missing "rect"
     with pytest.raises(ReplayError, match="failed validation"):
         replay(document)
 
 
-def test_rollback_index_stops_before_the_extrude(tmp_path: Path):
+def test_rollback_index_stops_before_the_extrude(tmp_path: Path) -> None:
     document = json.loads(json.dumps(RECT_EXTRUDE))
     document["rollback_index"] = 1  # replay only the sketch, not the extrude
     result = replay(document, cache_dir=tmp_path / "cache")
     assert result.area == pytest.approx(800, rel=1e-6)  # the sketch's own area, not a solid
 
 
-def test_rollback_index_zero_is_an_empty_document_not_an_error(tmp_path: Path):
+def test_rollback_index_zero_is_an_empty_document_not_an_error(tmp_path: Path) -> None:
     document = json.loads(json.dumps(RECT_EXTRUDE))
     document["rollback_index"] = 0  # before the first feature - a blank timeline
     result = replay(document, cache_dir=tmp_path / "cache")
     assert result is None
 
 
-def test_cache_hit_skips_recompute(tmp_path: Path, monkeypatch):
+def test_cache_hit_skips_recompute(tmp_path: Path, monkeypatch) -> None:
     calls = []
     real_apply = ops.REGISTRY["extrude"].apply
 
@@ -57,7 +57,7 @@ def test_cache_hit_skips_recompute(tmp_path: Path, monkeypatch):
     assert len(calls) == 1  # second replay hit the cache, never called apply again
 
 
-def test_changed_feature_invalidates_cache(tmp_path: Path):
+def test_changed_feature_invalidates_cache(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     first = replay(RECT_EXTRUDE, cache_dir=cache_dir)
 
@@ -70,7 +70,7 @@ def test_changed_feature_invalidates_cache(tmp_path: Path):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_every_op_type_survives_its_own_cache(case, tmp_path: Path):
+def test_every_op_type_survives_its_own_cache(case, tmp_path: Path) -> None:
     """A cached shape comes back as the same part, for every op.
 
     A cached shape has to come back as the same part the op produced, for every op, not just the
@@ -119,7 +119,7 @@ def _two_bodies(width_a: float) -> dict:
     }
 
 
-def test_an_edit_leaves_an_unrelated_later_body_cached(tmp_path: Path, monkeypatch):
+def test_an_edit_leaves_an_unrelated_later_body_cached(tmp_path: Path, monkeypatch) -> None:
     """A feature's cache key covers the features it names, not every one before it.
 
     Before, each key chained the previous one, so editing the first body of a
@@ -144,7 +144,7 @@ def test_an_edit_leaves_an_unrelated_later_body_cached(tmp_path: Path, monkeypat
     assert ctx.results["b"].volume == pytest.approx(20 * 10 * 5)
 
 
-def test_an_edit_rebuilds_what_names_the_edited_feature(tmp_path: Path):
+def test_an_edit_rebuilds_what_names_the_edited_feature(tmp_path: Path) -> None:
     cache_dir = tmp_path / "cache"
     replay(_two_bodies(10), cache_dir=cache_dir)
     document = _two_bodies(10)
@@ -153,7 +153,7 @@ def test_an_edit_rebuilds_what_names_the_edited_feature(tmp_path: Path):
     assert ctx.results["a"].volume == pytest.approx(40 * 10 * 5)
 
 
-def test_a_memory_hit_does_not_share_the_location_handle(tmp_path: Path):
+def test_a_memory_hit_does_not_share_the_location_handle(tmp_path: Path) -> None:
     """Moving what a hit returns in place must not move the next hit."""
     cache_dir = tmp_path / "cache"
     replay(RECT_EXTRUDE, cache_dir=cache_dir)

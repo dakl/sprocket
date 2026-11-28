@@ -46,7 +46,7 @@ def pad(features):
     return ctx.results["e"]
 
 
-def test_a_sketch_on_the_top_face_follows_the_face_when_the_box_grows():
+def test_a_sketch_on_the_top_face_follows_the_face_when_the_box_grows() -> None:
     features = pad_on({"feature": "b", "face": face("Z", "max")}, base="b", mode="join")
     for height in (10, 14):
         part = build(features, height)
@@ -54,31 +54,31 @@ def test_a_sketch_on_the_top_face_follows_the_face_when_the_box_grows():
         assert part.volume == pytest.approx(400 * height + 80)
 
 
-def test_an_offset_origin_plane():
+def test_an_offset_origin_plane() -> None:
     part = pad(pad_on({"name": "XY", "offset": 30}))
     box = part.bounding_box()
     assert pytest.approx((30, 35)) == (box.min.Z, box.max.Z)
 
 
-def test_on_a_side_face_v_is_world_up_and_coordinates_stay_world_aligned():
+def test_on_a_side_face_v_is_world_up_and_coordinates_stay_world_aligned() -> None:
     part = pad(pad_on({"feature": "b", "face": face("X", "max")}, center=(2, 3)))
     centre = part.center()
     assert pytest.approx((12.5, 2, 3)) == (centre.X, centre.Y, centre.Z)
 
 
-def test_on_the_bottom_face_u_is_x_and_v_is_minus_y():
+def test_on_the_bottom_face_u_is_x_and_v_is_minus_y() -> None:
     part = pad(pad_on({"feature": "b", "face": face("Z", "min")}, center=(2, 3)))
     centre = part.center()
     assert pytest.approx((2, -3, -2.5)) == (centre.X, centre.Y, centre.Z)
 
 
-def test_a_face_plane_must_be_one_planar_face():
+def test_a_face_plane_must_be_one_planar_face() -> None:
     every_face = {"select": [{"op": "faces"}]}
     with pytest.raises(Exception, match="expected exactly 1"):
         build(pad_on({"feature": "b", "face": every_face}))
 
 
-def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path):
+def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path) -> None:
     path = tmp_path / "part.sprocket"
     path.write_text(
         json.dumps(
@@ -99,7 +99,7 @@ def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path):
     assert entry["feature"]["plane"]["feature"] == "b"
 
 
-def test_the_face_owner_cannot_be_deleted_while_a_sketch_sits_on_it():
+def test_the_face_owner_cannot_be_deleted_while_a_sketch_sits_on_it() -> None:
     document = Document(
         BOX + pad_on({"feature": "b", "face": face("Z", "max")}),
         parameters={"height": 10},
@@ -108,7 +108,7 @@ def test_the_face_owner_cannot_be_deleted_while_a_sketch_sits_on_it():
         document.apply_edits([{"op": "delete", "id": "b"}], None, "test")
 
 
-def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path):
+def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path) -> None:
     """The viewer's flow: pick a face, ask the daemon for a plane reference, sketch on it.
 
     A taller box carries the sketch up with its top face.
@@ -157,7 +157,7 @@ def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path):
             client.call("face_sketch_plane", handle="e1")
 
 
-def test_a_face_of_the_second_body_names_that_body(tmp_path):
+def test_a_face_of_the_second_body_names_that_body(tmp_path) -> None:
     from conftest import running
 
     from sprocket_engine.rpc import Client

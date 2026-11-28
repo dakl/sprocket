@@ -22,23 +22,23 @@ def build(**extrude):
     return replay({"features": [*BOX, feature]})
 
 
-def test_join_with_a_negative_distance_grows_the_part_below_the_sketch_plane():
+def test_join_with_a_negative_distance_grows_the_part_below_the_sketch_plane() -> None:
     part = build(distance=-4, mode="join")
     assert part.volume == pytest.approx(BOX_VOLUME + PAD_VOLUME)
     assert pytest.approx(-4) == part.bounding_box().min.Z
 
 
-def test_cut_with_a_positive_distance_cuts_up_into_the_part():
+def test_cut_with_a_positive_distance_cuts_up_into_the_part() -> None:
     part = build(distance=4, mode="cut")
     assert part.volume == pytest.approx(BOX_VOLUME - PAD_VOLUME)
 
 
-def test_intersect_keeps_only_the_overlap():
+def test_intersect_keeps_only_the_overlap() -> None:
     part = build(distance=4, mode="intersect")
     assert part.volume == pytest.approx(PAD_VOLUME)
 
 
-def test_no_mode_keeps_the_sign_rule_for_old_documents():
+def test_no_mode_keeps_the_sign_rule_for_old_documents() -> None:
     # A negative distance cuts, here into the air below the box, which is the gap
     # `mode` closes.
     legacy = build(distance=-4)
@@ -46,7 +46,7 @@ def test_no_mode_keeps_the_sign_rule_for_old_documents():
     assert pytest.approx(0) == legacy.bounding_box().min.Z
 
 
-def test_symmetric_extrudes_both_ways():
+def test_symmetric_extrudes_both_ways() -> None:
     part = replay(
         {
             "features": [
@@ -65,7 +65,7 @@ def test_symmetric_extrudes_both_ways():
     assert pytest.approx((-5, 5)) == (box.min.Z, box.max.Z)
 
 
-def test_new_takes_no_base_and_combines_need_one():
+def test_new_takes_no_base_and_combines_need_one() -> None:
     with pytest.raises(ValueError, match="takes no base"):
         build(distance=4, mode="new")
     with pytest.raises(ValueError, match="needs a base"):
@@ -85,7 +85,7 @@ def test_new_takes_no_base_and_combines_need_one():
         )
 
 
-def test_a_plane_facing_down_has_v_along_world_minus_y():
+def test_a_plane_facing_down_has_v_along_world_minus_y() -> None:
     """Documented in the sketch schema: v = normal x x_dir."""
     down = {"origin": [0, 0, 0], "normal": [0, 0, -1], "x_dir": [1, 0, 0]}
     sketch = {

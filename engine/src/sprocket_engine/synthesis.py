@@ -75,7 +75,7 @@ def synthesize(shape, ctx, handles: list[str], feature_ids: list[str]) -> dict:
 
     found = []  # (rank, strategy, steps)
 
-    def keep(steps, strategy):
+    def keep(steps, strategy) -> None:
         # A chain that starts from what a feature made follows that feature
         # when its dimensions change, so it is preferred, and then the shortest.
         found.append(((0 if strategy == "new_since" else 1, len(steps)), strategy, steps))

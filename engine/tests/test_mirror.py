@@ -29,7 +29,7 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_body_goes():
+def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_body_goes() -> None:
     _part, ctx = build(PLATE + PEG + [{"id": "m", "type": "mirror", "tool": "peg", "plane": "YZ"}])
     assert [body["id"] for body in ctx.bodies] == ["plate", "m"]
     pegs = ctx.results["m"]
@@ -39,7 +39,7 @@ def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_
     assert pytest.approx((-6, 6)) == (box.min.X, box.max.X)
 
 
-def test_a_face_plane_mirrors_about_that_face():
+def test_a_face_plane_mirrors_about_that_face() -> None:
     """The plate's +X face is at x = 20, so a peg at x = 5 lands at x = 35."""
     face = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "X", "end": "max"}],
@@ -61,7 +61,7 @@ def test_a_face_plane_mirrors_about_that_face():
     assert pytest.approx((4, 36)) == (box.min.X, box.max.X)
 
 
-def test_cut_removes_the_original_and_the_mirror_from_the_base():
+def test_cut_removes_the_original_and_the_mirror_from_the_base() -> None:
     hole_s = {
         "id": "hs",
         "type": "sketch",
@@ -96,7 +96,7 @@ def test_cut_removes_the_original_and_the_mirror_from_the_base():
     assert [body["id"] for body in ctx.bodies] == ["wide"]
 
 
-def test_the_mirror_plane_feature_is_a_reference_that_cannot_be_deleted():
+def test_the_mirror_plane_feature_is_a_reference_that_cannot_be_deleted() -> None:
     from sprocket_engine.document import DocumentError
 
     face = {

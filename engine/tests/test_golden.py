@@ -49,7 +49,7 @@ def parts(tmp_path_factory):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_fingerprint_matches_the_hand_computed_checks(case, parts):
+def test_fingerprint_matches_the_hand_computed_checks(case, parts) -> None:
     part = parts[case]
     expected = checks(case)
     bbox = part.bounding_box()
@@ -67,7 +67,7 @@ def test_fingerprint_matches_the_hand_computed_checks(case, parts):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_geometry_equals_the_expected_step(case, parts):
+def test_geometry_equals_the_expected_step(case, parts) -> None:
     """Symmetric difference, both ways round.
 
     A one-way cut passes when the result is a subset of what it should be: cutting a
@@ -90,7 +90,7 @@ def test_geometry_equals_the_expected_step(case, parts):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_exported_bytes_are_unchanged(case, parts, tmp_path):
+def test_exported_bytes_are_unchanged(case, parts, tmp_path) -> None:
     """The brittle layer, and deliberately so.
 
     An OCCT or build123d upgrade will fail this while the two layers above still
@@ -128,7 +128,7 @@ def test_exported_bytes_are_unchanged(case, parts, tmp_path):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_every_case_ships_its_expected_files(case):
+def test_every_case_ships_its_expected_files(case) -> None:
     """Every golden case ships its expected files.
 
     A case whose expected.* files are missing would otherwise skip two whole layers by erroring
@@ -148,7 +148,7 @@ def test_every_case_ships_its_expected_files(case):
     )
 
 
-def test_replay_is_deterministic(tmp_path: Path):
+def test_replay_is_deterministic(tmp_path: Path) -> None:
     """A cache hit gives the same answer as the miss that filled it.
 
     Two replays through one cache directory, so a cache hit has to give the same answer as the
@@ -162,7 +162,7 @@ def test_replay_is_deterministic(tmp_path: Path):
     assert first.volume == pytest.approx(second.volume, rel=1e-9)
 
 
-def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path):
+def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path) -> None:
     """The byte layer above can pass by luck.
 
     Capture a case and run the suite in the same second and the raw STEP files

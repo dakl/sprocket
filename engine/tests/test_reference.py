@@ -48,7 +48,7 @@ def build(tmp_path, features):
     return document, part, ctx
 
 
-def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path):
+def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     _, part, ctx = build(
         tmp_path, [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
@@ -63,7 +63,7 @@ def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path
 
 def test_the_mesh_puts_reference_bodies_after_the_part_and_step_leaves_them_out(
     tmp_path,
-):
+) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     _, part, ctx = build(
         tmp_path, [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
@@ -133,7 +133,7 @@ def test_ghosting_a_body_is_undoable_view_state(tmp_path: Path) -> None:
             _ = client.call("apply_edit", edits=[edit], author="test")
 
 
-def test_a_step_reference_moves_by_translate(tmp_path):
+def test_a_step_reference_moves_by_translate(tmp_path) -> None:
     export_step(Box(2, 2, 2), tmp_path / "cube.step")
     _, _, ctx = build(
         tmp_path,
@@ -149,7 +149,7 @@ def test_a_step_reference_moves_by_translate(tmp_path):
     assert pytest.approx(5) == ctx.bodies[0]["shape"].center().X
 
 
-def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path):
+def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     cut = {
         "id": "fit",
@@ -168,7 +168,7 @@ def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path):
     )  # the board's lower 1 mm is inside the tray
 
 
-def test_a_document_that_references_itself_fails_with_a_message(tmp_path):
+def test_a_document_that_references_itself_fails_with_a_message(tmp_path) -> None:
     path = write(
         tmp_path,
         "loop.sprocket",
@@ -178,7 +178,7 @@ def test_a_document_that_references_itself_fails_with_a_message(tmp_path):
         replay(Document.load(path).for_replay())
 
 
-def test_the_cache_key_follows_the_referenced_file(tmp_path):
+def test_the_cache_key_follows_the_referenced_file(tmp_path) -> None:
     board = write(tmp_path, "board.sprocket", BOARD)
     document = Document.load(
         write(
@@ -192,7 +192,7 @@ def test_the_cache_key_follows_the_referenced_file(tmp_path):
     assert document.for_replay()["features"][0]["source_sha256"] != before
 
 
-def test_check_clearance_reports_distance_and_overlap(tmp_path):
+def test_check_clearance_reports_distance_and_overlap(tmp_path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     features = [
         {"id": "ref", "type": "reference", "file": str(tmp_path / "board.sprocket")},
@@ -209,7 +209,7 @@ def test_check_clearance_reports_distance_and_overlap(tmp_path):
     assert pair["overlap_volume"] == pytest.approx(100)
 
 
-def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside():
+def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside() -> None:
     """The Orange Pi case wraps the board without touching it.
 
     examples/orangepi-case.sprocket: the board is a reference body, the base and the lid are the
@@ -259,7 +259,7 @@ def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside()
     )
 
 
-def test_the_orange_pi_green_face_entry_selects_exactly_the_picked_face():
+def test_the_orange_pi_green_face_entry_selects_exactly_the_picked_face() -> None:
     """The last appearance in the Orange Pi example colours one face.
 
     The last appearance in examples/orangepi-zero-3w.sprocket colours the one face Daniel
@@ -279,7 +279,7 @@ def test_the_orange_pi_green_face_entry_selects_exactly_the_picked_face():
     assert face.area == pytest.approx(5.6)
 
 
-def test_the_mesh_draws_a_reference_where_rotate_and_translate_put_it(tmp_path):
+def test_the_mesh_draws_a_reference_where_rotate_and_translate_put_it(tmp_path) -> None:
     # The op places a reference by giving it a location, and ocp-tessellate
     # returns a mesh in the shape's own frame plus that location. A mesh that
     # drops the location draws every reference at its file position, so a

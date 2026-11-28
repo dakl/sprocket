@@ -32,7 +32,7 @@ def build(*features):
     return replay({"features": BOARD + list(features)})
 
 
-def test_a_grid_of_pins_joins_the_board():
+def test_a_grid_of_pins_joins_the_board() -> None:
     part = build({"id": "pp", "type": "pattern", "tool": "pin", "base": "board", **GRID})
     assert part.volume == pytest.approx(300 + 10 * 2)
     assert len(part.solids()) == 1
@@ -44,7 +44,7 @@ def test_a_grid_of_pins_joins_the_board():
     assert len(part.faces()) == 6 + 10 * 5  # the board, then 4 walls and a top per pin
 
 
-def test_cut_mode_drills_the_copies_out():
+def test_cut_mode_drills_the_copies_out() -> None:
     tall = {
         "id": "pin",
         "type": "extrude",
@@ -70,7 +70,7 @@ def test_cut_mode_drills_the_copies_out():
     assert part.volume == pytest.approx(300 - 10)
 
 
-def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies():
+def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies() -> None:
     _, ctx = replay(
         {
             "features": [
@@ -102,7 +102,7 @@ SQUARE = [
 ]
 
 
-def test_a_sketch_pattern_copies_entities_before_regions_are_found():
+def test_a_sketch_pattern_copies_entities_before_regions_are_found() -> None:
     sketch = {
         "id": "s",
         "type": "sketch",
@@ -140,7 +140,7 @@ def test_a_sketch_pattern_copies_entities_before_regions_are_found():
     assert pytest.approx(10) == one.bounding_box().min.X
 
 
-def test_a_circular_sketch_pattern_turns_copies_about_the_centre():
+def test_a_circular_sketch_pattern_turns_copies_about_the_centre() -> None:
     sketch = {
         "id": "s",
         "type": "sketch",
@@ -162,7 +162,7 @@ def test_a_circular_sketch_pattern_turns_copies_about_the_centre():
     assert part.volume == pytest.approx(6 * math.pi)
 
 
-def test_a_sketch_pattern_must_name_real_entities():
+def test_a_sketch_pattern_must_name_real_entities() -> None:
     sketch = {
         "id": "s",
         "type": "sketch",

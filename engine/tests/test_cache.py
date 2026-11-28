@@ -20,19 +20,19 @@ def _age(path: Path, seconds: float) -> None:
     os.utime(path, (then, then))
 
 
-def test_the_environment_variable_picks_the_folder(monkeypatch, tmp_path):
+def test_the_environment_variable_picks_the_folder(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("SPROCKET_CACHE_DIR", str(tmp_path / "here"))
     assert default_cache_dir() == tmp_path / "here"
 
 
-def test_without_the_variable_it_is_a_per_user_folder(monkeypatch):
+def test_without_the_variable_it_is_a_per_user_folder(monkeypatch) -> None:
     monkeypatch.delenv("SPROCKET_CACHE_DIR")
     folder = default_cache_dir()
     assert folder.parts[-2:] == ("sprocket", "brep")
     assert folder.is_relative_to(Path.home()) or "XDG_CACHE_HOME" in os.environ
 
 
-def test_a_build_without_a_cache_dir_writes_nothing_beside_the_document(tmp_path):
+def test_a_build_without_a_cache_dir_writes_nothing_beside_the_document(tmp_path) -> None:
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps(document("rect_extrude")))
 
@@ -43,7 +43,7 @@ def test_a_build_without_a_cache_dir_writes_nothing_beside_the_document(tmp_path
     assert list(default_cache_dir().glob("*.brep"))
 
 
-def test_prune_drops_files_unused_for_a_month(tmp_path):
+def test_prune_drops_files_unused_for_a_month(tmp_path) -> None:
     old, fresh = tmp_path / "old.brep", tmp_path / "fresh.brep"
     old.write_bytes(b"x")
     fresh.write_bytes(b"x")
@@ -55,7 +55,7 @@ def test_prune_drops_files_unused_for_a_month(tmp_path):
     assert fresh.exists()
 
 
-def test_prune_drops_the_oldest_until_it_fits(tmp_path):
+def test_prune_drops_the_oldest_until_it_fits(tmp_path) -> None:
     for age, name in enumerate(["newest", "middle", "oldest"]):
         path = tmp_path / f"{name}.brep"
         path.write_bytes(b"x" * 100)
@@ -66,7 +66,7 @@ def test_prune_drops_the_oldest_until_it_fits(tmp_path):
     assert sorted(p.stem for p in tmp_path.iterdir()) == ["middle", "newest"]
 
 
-def test_prune_leaves_files_it_did_not_write(tmp_path):
+def test_prune_leaves_files_it_did_not_write(tmp_path) -> None:
     other = tmp_path / "notes.txt"
     other.write_text("mine")
     _age(other, 365 * DAY)
@@ -76,7 +76,7 @@ def test_prune_leaves_files_it_did_not_write(tmp_path):
     assert other.exists()
 
 
-def test_prune_sweeps_a_partial_write_left_by_a_crash(tmp_path):
+def test_prune_sweeps_a_partial_write_left_by_a_crash(tmp_path) -> None:
     stale, live = tmp_path / "a.123.partial", tmp_path / "b.456.partial"
     stale.write_bytes(b"x")
     live.write_bytes(b"x")
@@ -88,7 +88,7 @@ def test_prune_sweeps_a_partial_write_left_by_a_crash(tmp_path):
     assert live.exists()
 
 
-def test_a_hit_counts_as_a_use(tmp_path):
+def test_a_hit_counts_as_a_use(tmp_path) -> None:
     replay(document("rect_extrude"), cache_dir=tmp_path)
     for path in tmp_path.glob("*.brep"):
         _age(path, 31 * DAY)
@@ -98,12 +98,12 @@ def test_a_hit_counts_as_a_use(tmp_path):
     assert prune(tmp_path) == 0
 
 
-def test_a_file_pruned_by_another_process_is_a_miss(tmp_path):
+def test_a_file_pruned_by_another_process_is_a_miss(tmp_path) -> None:
     store = BrepCache(tmp_path)
     assert store.get("0" * 64) is None
 
 
-def test_opening_a_cache_prunes_it_once(tmp_path, monkeypatch):
+def test_opening_a_cache_prunes_it_once(tmp_path, monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(cache, "prune", calls.append)
     monkeypatch.setattr(cache, "_pruned", set())

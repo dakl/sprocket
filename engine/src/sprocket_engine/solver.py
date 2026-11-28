@@ -93,7 +93,7 @@ class _Build:
     index of the document constraint.
     """
 
-    def __init__(self, sketch: dict, pinned: list[str] | None):
+    def __init__(self, sketch: dict, pinned: list[str] | None) -> None:
         self.sketch = sketch
         self.system = Sketch()
         self.points = {ORIGIN: self.system.add_fixed_point(0, 0)}

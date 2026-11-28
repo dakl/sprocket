@@ -41,7 +41,7 @@ def client(tmp_path):
         yield connected
 
 
-def test_get_profiles_names_each_region_by_the_entities_that_bound_it(client):
+def test_get_profiles_names_each_region_by_the_entities_that_bound_it(client) -> None:
     profiles = client.call("get_profiles", feature="f1")["profiles"]
     assert sorted(profile["bounded_by"] for profile in profiles) == [
         ["e1", "e2", "e3", "e4", "e5"],
@@ -52,14 +52,14 @@ def test_get_profiles_names_each_region_by_the_entities_that_bound_it(client):
     assert len(disc["outline"]) > 20
 
 
-def test_a_sketch_of_one_shape_is_one_profile_with_no_boundary_ids(client):
+def test_a_sketch_of_one_shape_is_one_profile_with_no_boundary_ids(client) -> None:
     (profile,) = client.call("get_profiles", feature="f2")["profiles"]
     assert profile["bounded_by"] == []
     assert profile["area"] == pytest.approx(60)
     assert len(profile["outline"]) == 4
 
 
-def test_get_profiles_refuses_a_feature_that_is_not_a_sketch(tmp_path):
+def test_get_profiles_refuses_a_feature_that_is_not_a_sketch(tmp_path) -> None:
     document = {
         "features": [
             *DOCUMENT["features"],
@@ -73,7 +73,7 @@ def test_get_profiles_refuses_a_feature_that_is_not_a_sketch(tmp_path):
             client.call("get_profiles", feature="nope")
 
 
-def test_the_viewer_gets_regions_for_every_sketch(tmp_path):
+def test_the_viewer_gets_regions_for_every_sketch(tmp_path) -> None:
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps(DOCUMENT))
     entries = features_summary(Document.load(path), None)
@@ -82,7 +82,7 @@ def test_the_viewer_gets_regions_for_every_sketch(tmp_path):
 
 def test_a_parametric_sketch_reaches_the_viewer_as_numbers_and_keeps_its_expressions(
     tmp_path,
-):
+) -> None:
     entities = json.loads(
         json.dumps(RING_AND_DISC).replace("[40, 0]", '["=w", 0]').replace('"r": 4', '"r": "=w/10"')
     )
@@ -101,7 +101,7 @@ def test_a_parametric_sketch_reaches_the_viewer_as_numbers_and_keeps_its_express
     assert len(entry["regions"]) == 2
 
 
-def test_a_sketch_the_engine_cannot_read_still_lists_with_no_regions(tmp_path):
+def test_a_sketch_the_engine_cannot_read_still_lists_with_no_regions(tmp_path) -> None:
     broken = {
         "features": [
             {
@@ -118,7 +118,7 @@ def test_a_sketch_the_engine_cannot_read_still_lists_with_no_regions(tmp_path):
     assert entry["regions"] == []
 
 
-def test_an_agent_reads_profiles_through_mcp_and_extrudes_one(tmp_path):
+def test_an_agent_reads_profiles_through_mcp_and_extrudes_one(tmp_path) -> None:
     async def work(session):
         listed = await session.call_tool("get_profiles", {"feature": "f1"})
         profiles = json.loads(listed.content[0].text)["profiles"]

@@ -558,7 +558,7 @@ def check_entities(feature: dict) -> None:
             raise ValueError(f"{entity['kind']} {entity_id!r} needs {', '.join(missing)}")
         kinds[entity_id] = entity["kind"]
 
-    def check_reference(constraint, name):
+    def check_reference(constraint, name) -> None:
         reference = constraint[name]
         if reference in PLANE_REFERENCES:
             return

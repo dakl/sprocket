@@ -49,7 +49,7 @@ EXPORT_TYPES = {"stl": "model/stl", "3mf": "model/3mf", "step": "model/step"}
 class WebApp:
     """Everything the HTTP handler needs that is not HTTP."""
 
-    def __init__(self, daemon: Daemon, viewer_dir: Path):
+    def __init__(self, daemon: Daemon, viewer_dir: Path) -> None:
         self.daemon = daemon
         self.viewer_dir = Path(viewer_dir)
         self._mesh: tuple[tuple[int, int], bytes | None] | None = None
@@ -100,7 +100,7 @@ class WebApp:
 class _EventStream:
     """One open `/events` connection, registered as a daemon client."""
 
-    def __init__(self, handler):
+    def __init__(self, handler) -> None:
         self.handler = handler
         self.lock = threading.Lock()
 
@@ -117,19 +117,19 @@ class _EventStream:
 
 def make_handler(app: WebApp):
     class Handler(SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args, **kwargs) -> None:
             super().__init__(*args, directory=str(app.viewer_dir), **kwargs)
 
-        def log_message(self, format, *args):
+        def log_message(self, format, *args) -> None:
             pass
 
-        def end_headers(self):
+        def end_headers(self) -> None:
             # The mesh and the timeline change under a stable URL, so a cached
             # copy is a stale part.
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
 
-        def _send_json(self, body, status=HTTPStatus.OK):
+        def _send_json(self, body, status=HTTPStatus.OK) -> None:
             payload = json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -137,7 +137,7 @@ def make_handler(app: WebApp):
             self.end_headers()
             self.wfile.write(payload)
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             route = self.path.split("?", 1)[0]
             try:
                 if route == "/part.mesh":
@@ -174,7 +174,7 @@ def make_handler(app: WebApp):
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                 )
 
-        def _send_export(self):
+        def _send_export(self) -> None:
             kind = parse_qs(urlsplit(self.path).query).get("format", [""])[0]
             if not self._is_local_request():
                 self._send_json(
@@ -215,7 +215,7 @@ def make_handler(app: WebApp):
                 origin is None or origin.removeprefix("http://") in local
             )
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             if not self._is_local_request():
                 self._send_json(
                     {"error": "requests from other origins are refused"},
@@ -241,7 +241,7 @@ def make_handler(app: WebApp):
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                 )
 
-        def _stream_events(self):
+        def _stream_events(self) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()

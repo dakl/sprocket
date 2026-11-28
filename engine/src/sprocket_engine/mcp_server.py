@@ -760,7 +760,7 @@ class LazyClient:
     for the socket again, which is the new app's.
     """
 
-    def __init__(self, socket_path: Path | None = None, search_folder: Path | None = None):
+    def __init__(self, socket_path: Path | None = None, search_folder: Path | None = None) -> None:
         self._socket_path = socket_path
         self._search_folder = search_folder
         self._client: Client | None = None
@@ -789,7 +789,7 @@ def run(socket_path: Path | None = None) -> int:
     client = LazyClient(socket_path)
     server = build_server(client)
 
-    async def main():
+    async def main() -> None:
         async with stdio_server() as (read_stream, write_stream):
             await server.run(read_stream, write_stream, server.create_initialization_options())
 

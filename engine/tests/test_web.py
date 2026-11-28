@@ -78,12 +78,12 @@ def feature_ids(base: str) -> list[str]:
     return [entry["id"] for entry in json.loads(get(base, "/features.json"))]
 
 
-def test_serves_the_viewer_files(server):
+def test_serves_the_viewer_files(server) -> None:
     base, _ = server
     assert b"<title>viewer</title>" in get(base, "/index.html")
 
 
-def test_the_mesh_route_serves_the_built_part(server):
+def test_the_mesh_route_serves_the_built_part(server) -> None:
     base, _ = server
     header = mesh_header(base)
     assert header["format"] == FORMAT
@@ -95,7 +95,7 @@ def rpc(base: str, method: str, **params) -> dict:
     return reply["result"]
 
 
-def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(server):
+def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(server) -> None:
     base, _ = server
     rpc(
         base,
@@ -107,25 +107,25 @@ def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(server):
     assert caught.value.code == 404
 
 
-def test_the_timeline_carries_each_full_feature_for_the_parameter_form(server):
+def test_the_timeline_carries_each_full_feature_for_the_parameter_form(server) -> None:
     base, _ = server
     entries = json.loads(get(base, "/features.json"))
     assert entries[1]["feature"] == EXTRUDE
     assert [entry["active"] for entry in entries] == [True, True]
 
 
-def test_the_schemas_route_lists_every_op(server):
+def test_the_schemas_route_lists_every_op(server) -> None:
     base, _ = server
     assert {"sketch", "extrude", "fillet"} <= set(json.loads(get(base, "/schemas.json")))
 
 
-def test_rpc_route_takes_the_daemons_methods(server):
+def test_rpc_route_takes_the_daemons_methods(server) -> None:
     base, _ = server
     reply = post(base, "/rpc", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert reply["result"]["ok"] is True
 
 
-def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(server):
+def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(server) -> None:
     base, _ = server
     feature = {
         "id": "f3",
@@ -146,7 +146,7 @@ def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(server):
     assert mesh_header(base)["counts"]["faces"] == 6
 
 
-def test_a_page_on_another_origin_cannot_edit_the_document(server):
+def test_a_page_on_another_origin_cannot_edit_the_document(server) -> None:
     """Any web page in the user's browser can reach 127.0.0.1.
 
     A simple POST needs no permission from the server, so the server has to check.
@@ -164,7 +164,7 @@ def test_a_page_on_another_origin_cannot_edit_the_document(server):
     assert "result" in allowed
 
 
-def test_opening_another_document_at_the_same_revision_serves_its_mesh(server, tmp_path):
+def test_opening_another_document_at_the_same_revision_serves_its_mesh(server, tmp_path) -> None:
     """Both documents are at revision 0.
 
     A mesh cached by revision alone would keep serving the box.
@@ -203,7 +203,7 @@ def test_opening_another_document_at_the_same_revision_serves_its_mesh(server, t
 
 def test_a_burst_of_connections_waits_in_the_queue_instead_of_being_reset(
     tmp_path: Path,
-):
+) -> None:
     """A page load opens several connections at once.
 
     The stdlib's listen backlog of 5 made the kernel reset the extras while the
@@ -237,7 +237,7 @@ def get_with_headers(base: str, route: str, headers: dict | None = None):
         return error.code, dict(error.headers), error.read()
 
 
-def test_the_export_route_hands_the_part_over_as_a_download(server):
+def test_the_export_route_hands_the_part_over_as_a_download(server) -> None:
     """A 40 x 30 x 10 box: a box is 12 triangles and 8 corners, whatever the writer does."""
     import io
     import re
@@ -264,7 +264,7 @@ def test_the_export_route_hands_the_part_over_as_a_download(server):
     assert len(re.findall(r"<vertex ", model)) == 8
 
 
-def test_the_export_route_refuses_what_it_cannot_serve(server):
+def test_the_export_route_refuses_what_it_cannot_serve(server) -> None:
     base, _ = server
     assert get_with_headers(base, "/export?format=obj")[0] == 400
     assert get_with_headers(base, "/export")[0] == 400

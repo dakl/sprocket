@@ -65,7 +65,7 @@ def numbers(sketch):
 
 @needs_node
 @pytest.mark.parametrize(("name", "mode"), SOLVE_AND_DRAG)
-def test_the_engine_and_the_viewer_solve_a_sketch_the_same_way(viewer_answers, name, mode):
+def test_the_engine_and_the_viewer_solve_a_sketch_the_same_way(viewer_answers, name, mode) -> None:
     case = CASES[name]
     ours = solve(case["sketch"], case["drag"] if mode == "drag" else None)
     theirs = viewer_answers[name][mode]
@@ -84,7 +84,7 @@ def test_the_engine_and_the_viewer_solve_a_sketch_the_same_way(viewer_answers, n
     assert worst <= TOLERANCE, f"the two solvers differ by {worst:.2e}"
 
 
-def test_a_dimensioned_rectangle_comes_out_the_size_it_was_given():
+def test_a_dimensioned_rectangle_comes_out_the_size_it_was_given() -> None:
     """The solved numbers match what the dimensions ask for.
 
     Not a comparison: the numbers the dimensions ask for, so a pair of solvers that agree on a
@@ -107,7 +107,7 @@ def test_a_dimensioned_rectangle_comes_out_the_size_it_was_given():
     assert math.dist(corners["e2"]["p0"], corners["e2"]["p1"]) == pytest.approx(20, abs=1e-9)
 
 
-def test_two_dimensions_that_disagree_are_named():
+def test_two_dimensions_that_disagree_are_named() -> None:
     sketch = rough_rectangle(
         [
             {"kind": "distance", "a": "e1.p0", "b": "e1.p1", "value": 40},
@@ -120,7 +120,7 @@ def test_two_dimensions_that_disagree_are_named():
     assert result["sketch"] is sketch, "a refused sketch comes back untouched"
 
 
-def test_arcs_add_no_hidden_redundant_constraints():
+def test_arcs_add_no_hidden_redundant_constraints() -> None:
     """Duplicate arc rules made every arc redundant.
 
     Nothing reported it, but each diagnosis then ran planegcs's slow redundancy

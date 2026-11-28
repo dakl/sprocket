@@ -5,7 +5,7 @@ import pytest
 from sprocket_engine.replay import replay
 
 
-def test_polygon_on_principal_plane():
+def test_polygon_on_principal_plane() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -23,7 +23,7 @@ def test_polygon_on_principal_plane():
     assert part.volume == pytest.approx(10 * 10 * 5, rel=1e-6)
 
 
-def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin():
+def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -54,7 +54,7 @@ def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin():
         ("clockwise", [[0, 10], [10, 10], [10, 0], [0, 0]]),
     ],
 )
-def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon):
+def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon) -> None:
     """Both windings extrude along the plane normal.
 
     The sketcher emits whichever winding the user drew, and the viewer measures its drag against
@@ -72,7 +72,7 @@ def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon):
     assert pytest.approx((0, 5), abs=1e-6) == (bbox.min.Z, bbox.max.Z), winding
 
 
-def test_rect_still_works_alongside_polygon_support():
+def test_rect_still_works_alongside_polygon_support() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -90,7 +90,7 @@ def test_rect_still_works_alongside_polygon_support():
     assert part.volume == pytest.approx(40 * 20 * 10, rel=1e-6)
 
 
-def test_circle_extrudes_to_a_cylinder():
+def test_circle_extrudes_to_a_cylinder() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -103,7 +103,7 @@ def test_circle_extrudes_to_a_cylinder():
     assert part.volume == pytest.approx(math.pi * 10**2 * 5, rel=1e-4)
 
 
-def test_circle_center_offsets_the_profile():
+def test_circle_center_offsets_the_profile() -> None:
     """A dropped `center` still gives the right volume, so this asserts the position instead."""
     document = {
         "schema_version": 1,
@@ -122,7 +122,7 @@ def test_circle_center_offsets_the_profile():
     assert pytest.approx((-5, 15), abs=1e-6) == (bbox.min.X, bbox.max.X)
 
 
-def test_circle_on_an_arbitrary_plane_follows_that_plane_normal():
+def test_circle_on_an_arbitrary_plane_follows_that_plane_normal() -> None:
     """A circle lands on an arbitrary plane, not only a principal one.
 
     The face-pick path hands extrude_face a plane taken off a B-rep face, so a circle has to
@@ -156,7 +156,7 @@ def test_circle_on_an_arbitrary_plane_follows_that_plane_normal():
         pytest.param({"circle": {"radius": 0}}, id="a radius of zero"),
     ],
 )
-def test_sketch_needs_exactly_one_valid_shape(sketch):
+def test_sketch_needs_exactly_one_valid_shape(sketch) -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},

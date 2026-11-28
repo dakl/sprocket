@@ -10,7 +10,7 @@ SKETCH = {
 }
 
 
-def test_negative_distance_flips_direction_instead_of_failing_validation():
+def test_negative_distance_flips_direction_instead_of_failing_validation() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -69,20 +69,20 @@ def _sketch_on_face(distance, sketch):
 
 
 @pytest.mark.parametrize("sketch", [FACE_SKETCH_CW, FACE_SKETCH_CCW], ids=["cw", "ccw"])
-def test_positive_distance_fuses_a_boss_out_of_the_face(sketch):
+def test_positive_distance_fuses_a_boss_out_of_the_face(sketch) -> None:
     part = replay(_sketch_on_face(3, sketch))
     assert part.volume == pytest.approx(BOX_VOLUME + BOSS_VOLUME, rel=1e-6)
     assert pytest.approx(13, abs=1e-6) == part.bounding_box().max.Z
 
 
 @pytest.mark.parametrize("sketch", [FACE_SKETCH_CW, FACE_SKETCH_CCW], ids=["cw", "ccw"])
-def test_negative_distance_cuts_a_pocket_into_the_face(sketch):
+def test_negative_distance_cuts_a_pocket_into_the_face(sketch) -> None:
     part = replay(_sketch_on_face(-3, sketch))
     assert part.volume == pytest.approx(BOX_VOLUME - BOSS_VOLUME, rel=1e-6)
     assert pytest.approx(10, abs=1e-6) == part.bounding_box().max.Z
 
 
-def test_extrude_without_a_base_returns_the_new_solid_alone():
+def test_extrude_without_a_base_returns_the_new_solid_alone() -> None:
     document = {
         "schema_version": 1,
         "units": {"length": "mm"},

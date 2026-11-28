@@ -37,7 +37,7 @@ def export(tmp_path, settings, appearances=None):
     return part, path
 
 
-def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path):
+def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path) -> None:
     _, path = export(tmp_path, {"case": {"color": "#ff0000"}})
     header, values = read(path)
     assert header["version"] == 1
@@ -45,7 +45,7 @@ def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path):
     assert all("material" not in body for body in header["bodies"])
 
 
-def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path):
+def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path) -> None:
     lid_top = {
         "color": "#00ff00",
         "material": "glossy",
@@ -71,7 +71,7 @@ def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path):
     assert np.all(values[others] == NO_MATERIAL)
 
 
-def test_unknown_presets_are_refused(tmp_path):
+def test_unknown_presets_are_refused(tmp_path) -> None:
     with pytest.raises(DocumentError, match="unknown material"):
         Document(CASE).apply_edits(
             [{"op": "set_body", "id": "case", "material": "chrome"}], None, "test"
@@ -95,7 +95,7 @@ def test_unknown_presets_are_refused(tmp_path):
         Document.load(path)
 
 
-def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path):
+def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,

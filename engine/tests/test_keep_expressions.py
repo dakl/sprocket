@@ -38,7 +38,7 @@ def viewer_save(document, move_circle_to):
     return numbers
 
 
-def test_a_viewer_edit_keeps_the_expressions_it_did_not_change():
+def test_a_viewer_edit_keeps_the_expressions_it_did_not_change() -> None:
     document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     document.apply_edits(
         [{"op": "update", "feature": viewer_save(document, [25, 10])}], None, "viewer"
@@ -55,7 +55,7 @@ def test_a_viewer_edit_keeps_the_expressions_it_did_not_change():
     ]
 
 
-def test_the_untouched_fields_still_follow_a_parameter_change():
+def test_the_untouched_fields_still_follow_a_parameter_change() -> None:
     document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     document.apply_edits(
         [{"op": "update", "feature": viewer_save(document, [25, 10])}], None, "viewer"
@@ -66,7 +66,7 @@ def test_the_untouched_fields_still_follow_a_parameter_change():
     assert resolved["entities"][4]["c"] == [25, 10]
 
 
-def test_the_daemon_reply_names_the_replaced_link(tmp_path):
+def test_the_daemon_reply_names_the_replaced_link(tmp_path) -> None:
     with (
         running(
             {"features": [copy.deepcopy(SKETCH)], "parameters": PARAMETERS}, tmp_path
@@ -85,7 +85,7 @@ def test_the_daemon_reply_names_the_replaced_link(tmp_path):
         ]
 
 
-def test_an_engine_solved_sketch_edit_keeps_expressions_too():
+def test_an_engine_solved_sketch_edit_keeps_expressions_too() -> None:
     pytest.importorskip("planegcs")
     document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     edit = {

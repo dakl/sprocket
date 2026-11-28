@@ -42,7 +42,7 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_cut_mode_bores_the_swept_profile_out_of_the_base():
+def test_cut_mode_bores_the_swept_profile_out_of_the_base() -> None:
     features = [
         *BLOCK,
         SECTION,
@@ -61,7 +61,7 @@ def test_cut_mode_bores_the_swept_profile_out_of_the_base():
     assert [body["id"] for body in ctx.bodies] == ["block"]
 
 
-def test_named_entities_pick_the_path_and_construction_is_left_out_by_default():
+def test_named_entities_pick_the_path_and_construction_is_left_out_by_default() -> None:
     """e2 is construction, so the default path is e1 alone. Naming both follows both."""
     sketch = route(line("e1", [0, 0], [10, 0]), line("e2", [10, 0], [10, 10], construction=True))
     sweep = {
@@ -80,7 +80,7 @@ def test_named_entities_pick_the_path_and_construction_is_left_out_by_default():
     )
 
 
-def test_a_path_in_two_pieces_is_refused_by_name():
+def test_a_path_in_two_pieces_is_refused_by_name() -> None:
     sketch = route(line("e1", [0, 0], [10, 0]), line("e2", [20, 0], [30, 0]))
     with pytest.raises(ProfileError, match="2 separate pieces"):
         build(
@@ -97,7 +97,7 @@ def test_a_path_in_two_pieces_is_refused_by_name():
         )
 
 
-def test_the_path_sketch_cannot_be_deleted_while_a_sweep_uses_it():
+def test_the_path_sketch_cannot_be_deleted_while_a_sweep_uses_it() -> None:
     document = Document(
         [
             SECTION,

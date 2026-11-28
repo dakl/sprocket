@@ -35,7 +35,7 @@ def heard(listener, method):
     return [params for name, params in listener.seen if name == method]
 
 
-def write_atomically(path, document):
+def write_atomically(path, document) -> None:
     """A new file renamed over the old, as `sprocket build`, git and most editors do."""
     temporary = path.with_name(path.name + ".other")
     temporary.write_text(json.dumps(document))
@@ -47,7 +47,7 @@ def on_disk(daemon):
 
 
 @pytest.mark.usefixtures("daemon")
-def test_document_changed_says_who_made_the_change(client, listener):
+def test_document_changed_says_who_made_the_change(client, listener) -> None:
     client.call("apply_edit", edits=[TALLER], author="agent:test")
     (change,) = heard(listener, "document_changed")
     assert change["author"] == "agent:test"
@@ -55,18 +55,18 @@ def test_document_changed_says_who_made_the_change(client, listener):
 
 
 @pytest.mark.usefixtures("daemon")
-def test_a_view_change_has_no_author(client, listener):
+def test_a_view_change_has_no_author(client, listener) -> None:
     client.call("set_visibility", id="e1", visible=False)
     assert heard(listener, "document_changed")[-1]["author"] is None
 
 
-def test_the_engines_own_save_is_not_a_change_on_disk(daemon, client):
+def test_the_engines_own_save_is_not_a_change_on_disk(daemon, client) -> None:
     client.call("apply_edit", edits=[TALLER], author="agent:test")
     assert daemon.check_file() is None
     assert client.call("get_file_status")["changed_on_disk"] is False
 
 
-def test_a_file_replaced_on_disk_is_reloaded_as_an_undoable_step(daemon, client, listener):
+def test_a_file_replaced_on_disk_is_reloaded_as_an_undoable_step(daemon, client, listener) -> None:
     revision = client.call("get_document")["revision"]
     replacement = {
         **BOX_DOCUMENT,
@@ -90,7 +90,7 @@ def test_a_file_replaced_on_disk_is_reloaded_as_an_undoable_step(daemon, client,
     assert on_disk(daemon)["features"][1]["distance"] == 10
 
 
-def test_a_half_written_file_is_left_alone_until_it_reads(daemon, client):
+def test_a_half_written_file_is_left_alone_until_it_reads(daemon, client) -> None:
     path = daemon.session.document.path
     path.write_text('{"features": [')
     assert daemon.check_file() == "unreadable"
@@ -106,7 +106,9 @@ def test_a_half_written_file_is_left_alone_until_it_reads(daemon, client):
     assert daemon.check_file() == "reloaded"
 
 
-def test_unsaved_edits_and_a_changed_file_are_a_conflict_not_a_reload(daemon, client, listener):
+def test_unsaved_edits_and_a_changed_file_are_a_conflict_not_a_reload(
+    daemon, client, listener
+) -> None:
     daemon.autosave = False
     client.call("apply_edit", edits=[TALLER], author="viewer")
     theirs = {
@@ -132,7 +134,7 @@ def test_unsaved_edits_and_a_changed_file_are_a_conflict_not_a_reload(daemon, cl
     assert client.call("get_file_status")["conflict"] is None
 
 
-def test_keeping_the_file_in_a_conflict_still_lets_undo_bring_the_edit_back(daemon, client):
+def test_keeping_the_file_in_a_conflict_still_lets_undo_bring_the_edit_back(daemon, client) -> None:
     daemon.autosave = False
     client.call("apply_edit", edits=[TALLER], author="viewer")
     theirs = {
@@ -153,7 +155,7 @@ def test_keeping_the_file_in_a_conflict_still_lets_undo_bring_the_edit_back(daem
 
 def test_an_edit_that_lands_before_the_watcher_looks_does_not_overwrite_the_file(
     daemon, client, listener
-):
+) -> None:
     """The case that lost a regenerated file: the app saved its next edit over it."""
     theirs = {
         **BOX_DOCUMENT,
@@ -169,7 +171,7 @@ def test_an_edit_that_lands_before_the_watcher_looks_does_not_overwrite_the_file
     assert client.call("get_file_status")["unsaved"] is True
 
 
-def test_the_selection_survives_a_reload_when_its_face_is_still_there(daemon, client):
+def test_the_selection_survives_a_reload_when_its_face_is_still_there(daemon, client) -> None:
     faces = client.call("describe_geometry")["faces"]
     bottom = next(item for item in faces if item["centre"][2] == pytest.approx(0))
     client.call(
@@ -188,7 +190,7 @@ def test_the_selection_survives_a_reload_when_its_face_is_still_there(daemon, cl
     assert selection["descriptions"][0]["centre"] == bottom["centre"]
 
 
-def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path):
+def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path) -> None:
     with (
         running(BOX_DOCUMENT, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -255,7 +257,7 @@ def board_height(client):
 
 def test_a_referenced_file_rewritten_on_disk_rebuilds_the_document_that_uses_it(
     tmp_path,
-):
+) -> None:
     board = tmp_path / "board.sprocket"
     board.write_text(json.dumps(BOARD))
     seen = []
@@ -290,7 +292,7 @@ def test_a_referenced_file_rewritten_on_disk_rebuilds_the_document_that_uses_it(
         assert daemon.check_references() is None  # already up to date
 
 
-def test_a_file_that_changed_before_the_watcher_first_saw_it_is_still_checked(tmp_path):
+def test_a_file_that_changed_before_the_watcher_first_saw_it_is_still_checked(tmp_path) -> None:
     # A reference added, then its file rewritten before the watcher's next
     # poll: the watcher's first stat is of the new file, so it must not be
     # taken as the starting point and dropped.
@@ -311,7 +313,7 @@ def test_a_file_that_changed_before_the_watcher_first_saw_it_is_still_checked(tm
         watcher.stop()
 
 
-def test_a_file_rewritten_before_the_watcher_thread_runs_is_still_checked(tmp_path):
+def test_a_file_rewritten_before_the_watcher_thread_runs_is_still_checked(tmp_path) -> None:
     # start_watching returns before the thread's first stat, so a rewrite
     # right after it must not become that stat's starting point.
     board = tmp_path / "board.sprocket"
@@ -329,7 +331,7 @@ def test_a_file_rewritten_before_the_watcher_thread_runs_is_still_checked(tmp_pa
         watcher.stop()
 
 
-def test_a_change_two_references_deep_reaches_the_top_document(tmp_path):
+def test_a_change_two_references_deep_reaches_the_top_document(tmp_path) -> None:
     board = tmp_path / "board.sprocket"
     board.write_text(json.dumps(BOARD))
     middle = tmp_path / "middle.sprocket"

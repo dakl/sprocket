@@ -8,7 +8,7 @@ REGISTRY: dict[str, "Op"] = {}
 
 
 class Op:
-    def __init__(self, name: str, schema: dict, apply):
+    def __init__(self, name: str, schema: dict, apply) -> None:
         self.name = name
         self.schema = schema
         self.apply = apply

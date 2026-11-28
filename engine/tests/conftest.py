@@ -23,7 +23,7 @@ BOX_DOCUMENT = {"features": [SKETCH, EXTRUDE], "rollback_index": 2}
 
 
 @pytest.fixture(autouse=True)
-def _cache_in_tmp(tmp_path_factory, monkeypatch):
+def _cache_in_tmp(tmp_path_factory, monkeypatch) -> None:
     """A test that names no cache directory must not fill the user's own."""
     monkeypatch.setenv("SPROCKET_CACHE_DIR", str(tmp_path_factory.mktemp("default-cache")))
 

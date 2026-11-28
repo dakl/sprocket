@@ -36,7 +36,7 @@ def build(*features, cache_dir=None):
     return replay({"features": list(features)}, cache_dir=cache_dir)
 
 
-def test_extruding_a_whole_entity_sketch_gives_the_union_of_what_was_drawn():
+def test_extruding_a_whole_entity_sketch_gives_the_union_of_what_was_drawn() -> None:
     part = build(
         sketch(RING_AND_DISC),
         {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
@@ -44,14 +44,14 @@ def test_extruding_a_whole_entity_sketch_gives_the_union_of_what_was_drawn():
     assert part.volume == pytest.approx(800 * 10)
 
 
-def test_a_picked_region_extrudes_alone():
+def test_a_picked_region_extrudes_alone() -> None:
     disc = extrude([{"sketch": "f1", "bounded_by": ["e5"]}])
     ring = extrude([{"sketch": "f1", "bounded_by": ["e1", "e2", "e3", "e4", "e5"]}])
     assert build(sketch(RING_AND_DISC), disc).volume == pytest.approx(DISC_AREA * 10)
     assert build(sketch(RING_AND_DISC), ring).volume == pytest.approx((800 - DISC_AREA) * 10)
 
 
-def test_several_picked_regions_extrude_together():
+def test_several_picked_regions_extrude_together() -> None:
     both = extrude(
         [
             {"sketch": "f1", "bounded_by": ["e5"]},
@@ -61,7 +61,7 @@ def test_several_picked_regions_extrude_together():
     assert build(sketch(RING_AND_DISC), both).volume == pytest.approx(800 * 10)
 
 
-def test_a_region_on_another_plane_lands_on_that_plane():
+def test_a_region_on_another_plane_lands_on_that_plane() -> None:
     # XZ has its normal along -Y, so a positive extrude runs towards -Y.
     part = build(
         sketch(RECTANGLE, plane="XZ"),
@@ -73,7 +73,7 @@ def test_a_region_on_another_plane_lands_on_that_plane():
     assert pytest.approx((-10, 0), abs=1e-6) == (box.min.Y, box.max.Y)
 
 
-def test_a_profile_still_resolves_after_a_dimension_changes():
+def test_a_profile_still_resolves_after_a_dimension_changes() -> None:
     """A profile follows its entities when they move.
 
     The reason profiles name entities and not positions: move the circle and the same reference
@@ -84,14 +84,14 @@ def test_a_profile_still_resolves_after_a_dimension_changes():
     assert build(sketch(bigger), disc).volume == pytest.approx(math.pi * 36 * 10)
 
 
-def test_a_profile_that_no_longer_exists_names_the_extrude_that_broke():
+def test_a_profile_that_no_longer_exists_names_the_extrude_that_broke() -> None:
     gone = extrude([{"sketch": "f1", "bounded_by": ["e5"]}])
     with pytest.raises(ProfileError, match="matches 0 regions") as raised:
         build(sketch(RECTANGLE), gone)
     assert raised.value.feature_id == "f2"
 
 
-def test_two_regions_with_one_bounded_by_are_told_apart_by_inside():
+def test_two_regions_with_one_bounded_by_are_told_apart_by_inside() -> None:
     entities = [*RECTANGLE, {"id": "e5", "kind": "circle", "c": [20, 20], "r": 6}]
     outside_half = extrude([{"sketch": "f1", "bounded_by": ["e3", "e5"], "inside": [20, 24]}])
     inside_half = extrude([{"sketch": "f1", "bounded_by": ["e3", "e5"], "inside": [20, 16]}])
@@ -105,7 +105,7 @@ def test_two_regions_with_one_bounded_by_are_told_apart_by_inside():
     )
 
 
-def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids():
+def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids() -> None:
     rect = {
         "id": "f1",
         "type": "sketch",
@@ -115,12 +115,12 @@ def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids():
     assert build(rect, extrude([{"sketch": "f1", "bounded_by": []}])).volume == pytest.approx(1000)
 
 
-def test_a_profile_that_names_a_missing_sketch_is_an_error():
+def test_a_profile_that_names_a_missing_sketch_is_an_error() -> None:
     with pytest.raises(ProfileError, match="not a sketch"):
         build(sketch(RECTANGLE), extrude([{"sketch": "nope", "bounded_by": []}]))
 
 
-def test_an_extrude_has_a_profile_or_profiles_but_not_both():
+def test_an_extrude_has_a_profile_or_profiles_but_not_both() -> None:
     import jsonschema
 
     from sprocket_engine.ops import REGISTRY
@@ -140,7 +140,7 @@ def test_an_extrude_has_a_profile_or_profiles_but_not_both():
         jsonschema.validate(both, schema)
 
 
-def test_an_entity_sketch_survives_the_brep_cache(tmp_path):
+def test_an_entity_sketch_survives_the_brep_cache(tmp_path) -> None:
     # Once with the extrude built fresh, once with every feature read back.
     document = (
         sketch(RING_AND_DISC),
@@ -151,7 +151,7 @@ def test_an_entity_sketch_survives_the_brep_cache(tmp_path):
     assert second.volume == pytest.approx(first.volume)
 
 
-def test_a_sketch_with_nothing_closed_replays_to_an_empty_shape(tmp_path):
+def test_a_sketch_with_nothing_closed_replays_to_an_empty_shape(tmp_path) -> None:
     open_line = sketch([{"id": "e1", "kind": "line", "p0": [0, 0], "p1": [5, 5]}])
     assert build(open_line, cache_dir=tmp_path).volume == 0
     assert build(open_line, cache_dir=tmp_path).volume == 0
@@ -178,12 +178,12 @@ def test_a_sketch_with_nothing_closed_replays_to_an_empty_shape(tmp_path):
 )
 def test_a_sketch_that_contradicts_itself_is_refused_with_the_reason(
     entities, constraints, message
-):
+) -> None:
     with pytest.raises(ValueError, match=message):
         build(sketch(entities, constraints))
 
 
-def test_constraints_that_name_real_things_are_accepted_and_change_nothing():
+def test_constraints_that_name_real_things_are_accepted_and_change_nothing() -> None:
     constraints = [
         {"kind": "horizontal", "e": "e1"},
         {"kind": "coincident", "a": "e1.p1", "b": "e2.p0"},
@@ -198,7 +198,7 @@ def test_constraints_that_name_real_things_are_accepted_and_change_nothing():
     assert with_constraints.volume == pytest.approx(800 * 10)
 
 
-def test_point_on_and_the_origin_are_valid_references():
+def test_point_on_and_the_origin_are_valid_references() -> None:
     constraints = [
         {"kind": "point_on", "a": "e5.c", "b": "e1"},
         {"kind": "coincident", "a": "e1.p0", "b": "origin"},
@@ -213,12 +213,12 @@ def test_point_on_and_the_origin_are_valid_references():
     assert part.volume == pytest.approx(800 * 10)
 
 
-def test_a_misspelled_origin_is_refused():
+def test_a_misspelled_origin_is_refused() -> None:
     with pytest.raises(ValueError, match="no entity 'orign'"):
         build(sketch(RING_AND_DISC, [{"kind": "coincident", "a": "e1.p0", "b": "orign"}]))
 
 
-def test_extruding_a_sketch_with_nothing_closed_says_so():
+def test_extruding_a_sketch_with_nothing_closed_says_so() -> None:
     open_line = sketch([{"id": "e1", "kind": "line", "p0": [0, 0], "p1": [5, 5]}])
     with pytest.raises(ProfileError, match="no closed region"):
         build(open_line, {"id": "f2", "type": "extrude", "profile": "f1", "distance": 3})

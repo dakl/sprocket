@@ -75,7 +75,7 @@ class Session:
     one unchanged document is the cost this avoids.
     """
 
-    def __init__(self, document: Document, cache_dir: Path | None = None):
+    def __init__(self, document: Document, cache_dir: Path | None = None) -> None:
         self.document = document
         self.cache_dir = Path(cache_dir) if cache_dir else default_cache_dir()
         self._shape = None
@@ -198,7 +198,7 @@ class Daemon:
         autosave: bool = True,
         viewer_dir: Path | None = None,
         recovery_path: Path | None = None,
-    ):
+    ) -> None:
         self.session = session
         # When set, the viewer's files are rewritten after every change (see
         # viewer_files.py). The Swift app reads them off disk.
@@ -529,7 +529,7 @@ class _Server(socketserver.ThreadingUnixStreamServer):
     # tighter of the two is what to check against.
     MAX_SOCKET_PATH = 103
 
-    def __init__(self, daemon: Daemon):
+    def __init__(self, daemon: Daemon) -> None:
         self.daemon_ref = daemon
         path = daemon.socket_path
         # The socket defaults to sitting beside the document, and a document a
@@ -566,12 +566,12 @@ def _is_live_socket(path: Path) -> bool:
 
 
 class _Handler(socketserver.StreamRequestHandler):
-    def setup(self):
+    def setup(self) -> None:
         super().setup()
         self._write_lock = threading.Lock()
         self.server.daemon_ref.add_client(self)
 
-    def finish(self):
+    def finish(self) -> None:
         self.server.daemon_ref.remove_client(self)
         super().finish()
 
@@ -582,7 +582,7 @@ class _Handler(socketserver.StreamRequestHandler):
             self.wfile.write(message.encode() + b"\n")
             self.wfile.flush()
 
-    def handle(self):
+    def handle(self) -> None:
         daemon = self.server.daemon_ref
         for raw in self.rfile:
             line = raw.strip()
@@ -1527,7 +1527,7 @@ class FileWatcher:
     content hashes, so a check of an unchanged file is a no-op.
     """
 
-    def __init__(self, paths_of, on_change, interval: float = 0.25):
+    def __init__(self, paths_of, on_change, interval: float = 0.25) -> None:
         self.paths_of = paths_of
         self.on_change = on_change
         self.interval = interval
@@ -2107,7 +2107,7 @@ METHODS = {
 
 
 class RpcError(Exception):
-    def __init__(self, code: int, message: str, data=None):
+    def __init__(self, code: int, message: str, data=None) -> None:
         super().__init__(message)
         self.code = code
         self.data = data
@@ -2122,7 +2122,7 @@ class Client:
     the answer to its own question.
     """
 
-    def __init__(self, socket_path: Path, on_notification=None):
+    def __init__(self, socket_path: Path, on_notification=None) -> None:
         self.socket_path = Path(socket_path)
         self.on_notification = on_notification
         self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

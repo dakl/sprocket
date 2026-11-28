@@ -19,6 +19,7 @@ from conftest import running
 from test_sketch_reference import entity, rectangle
 
 from sprocket_engine.rpc import Client
+from typing import Never
 
 
 def box_sketch(width="=w", extra=()):
@@ -65,7 +66,7 @@ def set_w(document, value):
     return document.log[-1]
 
 
-def test_a_parameter_that_drives_a_dimension_moves_the_sketch_and_the_part():
+def test_a_parameter_that_drives_a_dimension_moves_the_sketch_and_the_part() -> None:
     document = Document([box_sketch(), EXTRUDE], 2, {"w": 40})
     assert volume(document) == pytest.approx(8000)
     set_w(document, 60)
@@ -82,16 +83,16 @@ def test_a_parameter_that_drives_a_dimension_moves_the_sketch_and_the_part():
     assert volume(document) == pytest.approx(5000)
 
 
-def test_an_expression_over_a_parameter_follows_too():
+def test_an_expression_over_a_parameter_follows_too() -> None:
     document = Document([box_sketch("=2 * half"), EXTRUDE], 2, {"half": 20})
     document.apply_edits([{"op": "set_parameter", "name": "half", "value": 35}], None, "test")
     assert volume(document) == pytest.approx(70 * 20 * 10)
 
 
-def test_a_parameter_no_sketch_uses_does_not_solve_anything(monkeypatch):
+def test_a_parameter_no_sketch_uses_does_not_solve_anything(monkeypatch) -> None:
     from sprocket_engine import solver
 
-    def fail(*_args, **_kwargs):
+    def fail(*_args, **_kwargs) -> Never:
         raise AssertionError("the solver ran for a parameter that no sketch uses")
 
     document = Document([box_sketch(40), {**EXTRUDE, "distance": "=depth"}], 2, {"depth": 10})
@@ -100,7 +101,7 @@ def test_a_parameter_no_sketch_uses_does_not_solve_anything(monkeypatch):
     assert volume(document) == pytest.approx(40 * 20 * 12)
 
 
-def test_a_sketch_that_projects_from_the_driven_one_follows_it():
+def test_a_sketch_that_projects_from_the_driven_one_follows_it() -> None:
     """The gap to the outer right edge holds, so the inner one moves with the outer width."""
     outer = box_sketch()
     inner = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(45, 5, 55, 15)}
@@ -144,7 +145,7 @@ def test_a_sketch_that_projects_from_the_driven_one_follows_it():
     assert entity(document.features[1], "e4")["p1"][0] == pytest.approx(65)
 
 
-def test_a_value_that_leaves_the_sketch_unsolvable_is_refused_and_changes_nothing():
+def test_a_value_that_leaves_the_sketch_unsolvable_is_refused_and_changes_nothing() -> None:
     # A second dimension on the same width, fixed at 40: only w = 40 satisfies both.
     over = box_sketch(
         extra=[{"id": "twice", "kind": "distance", "a": "e1.p0", "b": "e1.p1", "value": 40}]
@@ -156,7 +157,7 @@ def test_a_value_that_leaves_the_sketch_unsolvable_is_refused_and_changes_nothin
     assert entity(document.features[0], "e1")["p1"] == [40, 0]
 
 
-def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(monkeypatch):
+def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(monkeypatch) -> None:
     import sprocket_engine
 
     monkeypatch.setitem(sys.modules, "sprocket_engine.solver", None)
@@ -167,7 +168,7 @@ def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(monke
     assert entity(document.features[0], "e1")["p1"] == [40, 0]
 
 
-def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path):
+def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path) -> None:
     with (
         running(
             {
