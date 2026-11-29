@@ -636,6 +636,9 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
 
   await expect.poll(groups, SLOW).toEqual([null, null]);
   await e9At(2);
+  // The Bodies row's "New" needs a selected body.
+  const newGroup = row("Bodies").locator(".browser-button", { hasText: "New" });
+  await expect(newGroup).toHaveClass(/disabled/);
 
   /** Drags the row labelled `from` onto the row labelled `to`, in small steps. */
   async function drag(from, to, { cancel = false } = {}) {
@@ -650,6 +653,8 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
     await expect(row(to)).toHaveClass(/drop-target/, SLOW);
     if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
+    // A drag selects no text on the way.
+    expect(await page.evaluate(() => String(window.getSelection()))).toBe("");
   }
 
   // A body dropped on a lone body: both go into a new group, named in the popover.
@@ -689,6 +694,13 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
   // A press without a drag still selects the body.
   await row("f2").locator(".browser-label").click();
   await expect(row("f2")).toHaveClass(/selected/, SLOW);
+
+  // With a body selected, "New" puts it in a new group, named in the popover.
+  await expect(newGroup).not.toHaveClass(/disabled/);
+  await newGroup.click();
+  await page.locator("#group-name").fill("Solo");
+  await page.locator("#group-name").press("Enter");
+  await expect.poll(groups, SLOW).toEqual(["Solo", null]);
 });
 
 test("the Sketches folder's eye hides every sketch, and a second click shows them", async ({

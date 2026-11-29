@@ -468,6 +468,8 @@
       border-radius: 0 6px 6px 0;
       font: 12px -apple-system, sans-serif;
       color: #ddd;
+      /* WebKit (the app's web view) needs the prefix, else a drag selects row text. */
+      -webkit-user-select: none;
       user-select: none;
       z-index: 5;
     }
@@ -546,6 +548,7 @@
     .browser-param.name { flex: 1 1 auto; }
     .browser-button { flex: 0 0 auto; padding: 0 5px; color: #999; cursor: pointer; }
     .browser-button:hover { color: #5be0a0; }
+    .browser-button.disabled { color: #555; cursor: default; }
     .browser-label {
       flex: 1;
       overflow: hidden;
@@ -3314,6 +3317,16 @@
         if (options.onClick) label.addEventListener("click", options.onClick);
         row.appendChild(label);
 
+        if (options.button) {
+          // A text button at the row's right end, such as the Bodies row's "New".
+          const button = document.createElement("span");
+          button.className = "browser-button" + (options.button.onClick ? "" : " disabled");
+          button.textContent = options.button.label;
+          button.title = options.button.title;
+          if (options.button.onClick) button.addEventListener("click", options.button.onClick);
+          row.appendChild(button);
+        }
+
         if (options.onColor) {
           // The browser's own colour picker. A change sends one set_body edit.
           const swatch = document.createElement("input");
@@ -3411,6 +3424,17 @@
         group: "bodies",
         label: "Bodies",
         drop: { kind: "ungroup" },
+        // A group exists only as a body's setting, so a new group starts with the selected body.
+        button: mesh && {
+          label: "New",
+          title: selectedBodyId ? "New group with the selected body" : "Select a body first",
+          onClick: selectedBodyId
+            ? (event) => {
+                const body = mesh.geometry.userData.bodies.find((item) => item.id === selectedBodyId);
+                if (body) showGroupPopover(event.clientX, event.clientY, { ids: [body.id], group: null }, "New group for " + body.name, "");
+              }
+            : null,
+        },
         dim: !mesh,
         visible: Boolean(mesh) && bodyVisible,
         onToggle: () => {
