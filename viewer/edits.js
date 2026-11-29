@@ -18,6 +18,7 @@
     "update_feature",
     "set_body",
     "rename_group",
+    "move_to_group",
     "set_parameter",
     "new_document",
   ];
@@ -136,6 +137,21 @@
         fail("rename_group needs the ids of the group's bodies");
       }
       return message.ids.map((id) => ({ op: "set_body", id, group: message.group.trim() }));
+    },
+
+    /// Moves bodies into a group, a new one or an existing one, or out of any
+    /// group with `group: null`: what a drop in the tree does. One set_body per
+    /// body, sent as one batch, so a drop is one undo step.
+    move_to_group(state, message) {
+      require_(message, "ids", "group");
+      if (!Array.isArray(message.ids) || !message.ids.length) {
+        fail("move_to_group needs the ids of the bodies to move");
+      }
+      if (message.group !== null && (typeof message.group !== "string" || !message.group.trim())) {
+        fail("a group name must not be empty");
+      }
+      const group = message.group === null ? null : message.group.trim();
+      return message.ids.map((id) => ({ op: "set_body", id, group }));
     },
 
     set_rollback(state, message) {

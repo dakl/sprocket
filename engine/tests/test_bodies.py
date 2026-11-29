@@ -245,6 +245,24 @@ def test_per_body_files_never_share_a_name(tmp_path):
     assert names == ["Shell.3mf", "Shell_2.3mf"]
 
 
+def test_deleting_a_feature_drops_its_body_settings_and_undo_restores_them():
+    document = Document(CASE, bodies={"lid": {"name": "Lid", "group": "Shell"}, "gone": {"name": "Old"}})
+    # An entry that names no feature is dropped on load.
+    assert document.bodies == {"lid": {"name": "Lid", "group": "Shell"}}
+    before = document.snapshot()
+    document.apply_edits([{"op": "delete", "id": "lid"}], None, "test")
+    assert document.bodies == {}
+    # A new feature with the freed id starts with no settings.
+    document.apply_edits(
+        [{"op": "insert", "feature": {"id": "lid", "type": "extrude", "profile": "ls", "distance": 3}}],
+        None,
+        "test",
+    )
+    assert document.bodies == {}
+    document.restore(before, "test")
+    assert document.bodies == {"lid": {"name": "Lid", "group": "Shell"}}
+
+
 def test_set_body_sets_and_clears_a_group():
     document = Document(CASE)
     document.apply_edits([{"op": "set_body", "id": "lid", "group": "Shell"}], None, "test")
