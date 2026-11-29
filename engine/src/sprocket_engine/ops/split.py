@@ -1,3 +1,5 @@
+"""The split op: cuts a body in two with a plane and keeps one side or both."""
+
 import copy
 
 from build123d import Compound, Keep, Part

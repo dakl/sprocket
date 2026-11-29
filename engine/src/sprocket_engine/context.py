@@ -21,7 +21,9 @@ from sprocket_engine.model import (
 
 @dataclass
 class Body:
-    """One body the replayed features make: a solid feature with no base, and everything built on it.
+    """One body the replayed features make.
+
+    A body is a solid feature with no base, and everything built on it.
 
     `id` is the feature that started it and `tip` its latest feature, whose
     result is `shape`. The last five fields are the document's settings for
@@ -41,7 +43,10 @@ class Body:
     ghost: bool = False
 
     def with_settings(self, settings: JSONObject) -> "Body":
-        """This body with the document's settings: name, colour, finish, visibility, ghost."""
+        """A copy of the body with the document's settings.
+
+        The settings are name, colour, finish, visibility and ghost.
+        """
         name, color, material, visible, ghost = (
             settings.get("name"),
             settings.get("color"),

@@ -1,3 +1,5 @@
+"""The mirror op: the solid an earlier feature made, mirrored about a plane."""
+
 from build123d import Compound, Part
 
 from sprocket_engine.b3d import cut, fuse

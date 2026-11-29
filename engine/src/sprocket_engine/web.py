@@ -94,6 +94,7 @@ class WebApp:
 
     def export_bytes(self, kind: str) -> tuple[bytes, str]:
         """The part as `kind` ("stl", "3mf" or "step"), and the file name to offer it under.
+
         Raises DocumentError when there is nothing to export.
         """
         with self.daemon.lock:
@@ -184,7 +185,7 @@ def make_handler(app: WebApp) -> Callable[..., SimpleHTTPRequestHandler]:
                     super().do_GET()
             except (BrokenPipeError, ConnectionResetError):
                 pass
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
                 self._send_json(
                     {"error": f"{type(exc).__name__}: {exc}"},
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -252,7 +253,7 @@ def make_handler(app: WebApp) -> Callable[..., SimpleHTTPRequestHandler]:
                     self._send_json(response if response is not None else {})
                 else:
                     self._send_json({"error": f"no route {route}"}, HTTPStatus.NOT_FOUND)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
                 self._send_json(
                     {"error": f"{type(exc).__name__}: {exc}"},
                     HTTPStatus.INTERNAL_SERVER_ERROR,

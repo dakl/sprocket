@@ -1,3 +1,5 @@
+"""The draft op: tilts selected faces by an angle, so a part comes out of a mould."""
+
 from build123d import Compound, DraftAngleError, Face, Part
 from build123d import draft as b3d_draft
 

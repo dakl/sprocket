@@ -1,3 +1,5 @@
+"""The extrude op: pushes a sketch, or regions of sketches, along the plane normal."""
+
 from collections.abc import Callable
 from typing import NotRequired, TypedDict
 
@@ -32,14 +34,20 @@ PROFILES: JSONObject = {
             "bounded_by": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "ids of the entities that enclose the region. Empty for a sketch that is one shape.",
+                "description": (
+                    "ids of the entities that enclose the region. Empty for a sketch that is one "
+                    "shape."
+                ),
             },
             "inside": {
                 "type": "array",
                 "items": {"type": "number"},
                 "minItems": 2,
                 "maxItems": 2,
-                "description": "A point [u, v] inside the region. Only needed when two regions share the same bounded_by.",
+                "description": (
+                    "A point [u, v] inside the region. Only needed when two regions share the same "
+                    "bounded_by."
+                ),
             },
         },
     },
@@ -91,7 +99,10 @@ SCHEMA: JSONObject = {
 
 
 class ProfileSource(TypedDict):
-    """The fields of an extrude or a sweep that say what to push: a sketch, or regions of sketches."""
+    """The fields of an extrude or a sweep that say what to push.
+
+    That is a sketch, or regions of sketches.
+    """
 
     profile: NotRequired[str]
     profiles: NotRequired[list[ProfileRef]]

@@ -42,6 +42,8 @@ TWO_PI = 2 * math.pi
 # How parallel an edge's plane must be to the sketch plane for a circle to stay a
 # circle.
 FLAT = 1 - 1e-6
+# A projected line shorter than this is a point.
+NO_LENGTH = 1e-9
 
 
 @final
@@ -122,7 +124,8 @@ def source_edge(source: EntityReference, ctx: Context) -> Edge:
         edges = resolve_selector(shape, source["edge"], ctx)
         if len(edges) != 1:
             raise ValueError(
-                f"the edge selector matched {len(edges)} edges of {source['feature']!r}, expected exactly 1"
+                f"the edge selector matched {len(edges)} edges of {source['feature']!r}, expected "
+                "exactly 1"
             )
         edge = edges[0]
         if not isinstance(edge, Edge):
@@ -149,14 +152,15 @@ def project_edge(edge: Edge, plane: Plane) -> Projected:
 
     if edge.geom_type == GeomType.LINE:
         p0, p1 = local(edge.start_point()), local(edge.end_point())
-        if math.dist(p0, p1) < 1e-9:
+        if math.dist(p0, p1) < NO_LENGTH:
             raise ValueError(
                 "that edge runs straight at the sketch plane, so it projects to a point"
             )
         return {"kind": "line", "p0": p0, "p1": p1}
     if edge.geom_type != GeomType.CIRCLE:
         raise ValueError(
-            f"only straight and circular edges can be projected, not a {edge.geom_type.name.lower()} one"
+            "only straight and circular edges can be projected, not a "
+            f"{edge.geom_type.name.lower()} one"
         )
     if abs(edge.normal().dot(plane.z_dir)) < FLAT:
         raise ValueError("a circle projects as a circle only onto a plane parallel to it")
@@ -196,10 +200,11 @@ def with_references_updated(feature: SketchFeature, project: Project) -> SketchF
         except Exception as exc:
             raise ValueError(
                 f"reference {entity['id']!r} of sketch {feature['id']!r}: {exc}"
-            ) from None
+            ) from exc
         if fields["kind"] != entity["kind"]:
             raise ValueError(
-                f"reference {entity['id']!r} of sketch {feature['id']!r} was a {entity['kind']} and its source is now a {fields['kind']}"
+                f"reference {entity['id']!r} of sketch {feature['id']!r} was a {entity['kind']} "
+                f"and its source is now a {fields['kind']}"
             )
         _take(entity, fields)
     return updated

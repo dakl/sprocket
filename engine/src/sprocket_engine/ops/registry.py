@@ -9,8 +9,8 @@ from build123d import Compound
 from jsonschema import exceptions, validators
 from jsonschema.protocols import Validator
 
-from ..context import Context
-from ..model import JSONObject
+from sprocket_engine.context import Context
+from sprocket_engine.model import JSONObject
 
 type Apply = Callable[[JSONObject, Context], Compound]
 

@@ -1,3 +1,5 @@
+"""The pattern op: copies of a feature along a line or around an axis."""
+
 from build123d import Compound, Part, Pos, Vector
 
 from sprocket_engine.b3d import cut, fuse

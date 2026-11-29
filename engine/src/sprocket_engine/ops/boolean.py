@@ -1,3 +1,5 @@
+"""The boolean op: joins, cuts or intersects two earlier features."""
+
 from collections.abc import Callable
 
 from build123d import Compound, Part, ShapeList

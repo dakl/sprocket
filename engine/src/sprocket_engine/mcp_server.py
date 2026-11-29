@@ -47,6 +47,8 @@ SERVER_NAME = "sprocket"
 SERVER_VERSION = "0.1.0"
 
 AUTHOR = "agent:mcp"
+# A call tries once, and once more after reconnecting to a restarted app.
+ATTEMPTS = 2
 
 INSTRUCTIONS = """Sprocket is a parametric CAD modeller. A document is an ordered list of
 features replayed in order, exactly like a Fusion 360 timeline.
@@ -815,7 +817,7 @@ class LazyClient:
 
     def call(self, method: str, **params: JSON) -> JSONObject:
         """Call a daemon method, reconnecting once if the app restarted."""
-        for attempt in (1, 2):
+        for attempt in range(ATTEMPTS):
             if self._client is None:
                 self._client = Client(self._socket_path or find_socket(self._search_folder))
             try:
@@ -824,7 +826,7 @@ class LazyClient:
                 if isinstance(error, RpcError) and "closed the connection" not in str(error):
                     raise
                 self.close()
-                if attempt == 2:
+                if attempt == ATTEMPTS - 1:
                     raise
         raise RpcError(INTERNAL_ERROR, "the daemon could not be reached")
 

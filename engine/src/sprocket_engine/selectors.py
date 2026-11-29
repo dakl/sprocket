@@ -82,7 +82,7 @@ def _nearest(
                 raise SelectorError(msg)
             n = item.normal_at(center)
             dot = n.X * normal[0] + n.Y * normal[1] + n.Z * normal[2]
-            if dot < 0.9:
+            if dot < FACING:
                 dist += 1e6
         return dist
 
@@ -93,6 +93,10 @@ def _nearest(
 SAME_GEOMETRY = 1e-5
 # How level two items must be along an axis for `at_end` to keep both.
 LEVEL = 1e-6
+# A `within` box is x0, y0, z0, x1, y1, z1.
+BOX_NUMBERS = 6
+# A face whose normal is within about 25 degrees of the wanted one faces that way.
+FACING = 0.9
 
 
 def _size(item: Item) -> float:
@@ -153,7 +157,7 @@ def _within(current: ShapeList[Item], box: list[float]) -> ShapeList[Item]:
     The edges are padded by LEVEL, so a face centred exactly on a box wall
     counts as inside. A face on the boundary between two boxes can match both.
     """
-    if len(box) != 6:
+    if len(box) != BOX_NUMBERS:
         raise SelectorError("within needs a box of six numbers: x0, y0, z0, x1, y1, z1")
     low, high = box[:3], box[3:]
 

@@ -1,3 +1,5 @@
+"""The loft op: a solid through two or more sketch profiles."""
+
 from build123d import Compound, Face
 from build123d import loft as b3d_loft
 

@@ -1,3 +1,5 @@
+"""The reference op: another .sprocket document or a STEP file as a reference body."""
+
 from collections.abc import Callable
 from pathlib import Path
 

@@ -24,7 +24,6 @@ freeze the user's app.
 
 import base64
 import contextlib
-import io
 import json
 import re
 import socket
@@ -37,10 +36,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, Self, TypedDict, final, override
+from typing import TYPE_CHECKING, Literal, Protocol, Self, TypedDict, final, override
 
 from build123d import Compound, Edge, Face, Solid
-from OCP.TopoDS import TopoDS_Shape
 
 from sprocket_engine.arrays import float_list, int_list
 from sprocket_engine.b3d import distance_between, intersect, is_same
@@ -106,6 +104,11 @@ from sprocket_engine.sketch_reference import parse_reference, projected_json, pr
 from sprocket_engine.synthesis import synthesize
 from sprocket_engine.viewer_files import cosmetic_threads, write_viewer_files
 
+if TYPE_CHECKING:
+    import io
+
+    from OCP.TopoDS import TopoDS_Shape
+
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
@@ -116,6 +119,11 @@ INTERNAL_ERROR = -32603
 DOCUMENT_ERROR = -32000
 STALE_REVISION = -32001
 BUILD_ERROR = -32002
+
+# How many shapes' volumes the session remembers.
+VOLUME_MEMO_SIZE = 1024
+# A face centre this close to a plane lies on it.
+ON_PLANE = 1e-6
 
 # What a method replies: an object json.dumps can write. A Mapping, so a
 # TypedDict reply fits it as well as a plain dict.
@@ -227,7 +235,7 @@ class Session:
         volume = shape.volume
         # The entry keeps the geometry alive, so its address is not reused.
         self._volumes[key] = (wrapped, volume)
-        while len(self._volumes) > 1024:
+        while len(self._volumes) > VOLUME_MEMO_SIZE:
             _ = self._volumes.popitem(last=False)
         return volume
 
@@ -1556,6 +1564,7 @@ def _describe_geometry(daemon: Daemon, _params: JSONObject) -> Reply:
 
 def _face_edges(daemon: Daemon, params: JSONObject) -> Reply:
     """The edge handles that bound face `handle`, in the order the part numbers them.
+
     The viewer's Fillet and Chamfer use it to round every edge of a picked face.
     """
     handle = _face_handle(params)
@@ -1937,7 +1946,7 @@ def _face_sketch_plane(daemon: Daemon, params: JSONObject) -> Reply:
     except (ValueError, SelectorError) as exc:
         raise DocumentError(f"cannot sketch on {handle}: {exc}") from None
     # The plane must hold the picked face, or the selector found another one.
-    if abs((face.center() - plane.origin).dot(plane.z_dir)) > 1e-6:
+    if abs((face.center() - plane.origin).dot(plane.z_dir)) > ON_PLANE:
         raise DocumentError(f"the selector for {handle} lands on another face")
     return {
         "plane": reference,

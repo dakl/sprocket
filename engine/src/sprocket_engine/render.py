@@ -73,6 +73,15 @@ FIT = 0.88
 # Rendered this many times larger, then averaged down. Without it every
 # silhouette is a staircase, and an agent reads the staircase as a feature.
 SUPERSAMPLE = 2
+# A camera direction is x, y and z.
+DIMENSIONS = 3
+# Smaller than this is a zero vector or area, from float noise alone.
+NO_LENGTH = 1e-12
+# A face normal this short comes from a degenerate triangle.
+NO_NORMAL = 1e-15
+# The smallest and largest image side render_view draws.
+MIN_SIDE = 16
+MAX_SIDE = 4096
 
 
 class RenderError(Exception):
@@ -100,14 +109,14 @@ def _camera_direction(camera: str | Sequence[float]) -> Vector3:
                 f"unknown camera {camera!r} (known: {', '.join(sorted(NAMED_CAMERAS))})"
             )
         direction = NAMED_CAMERAS[camera]
-    elif len(camera) == 3:
+    elif len(camera) == DIMENSIONS:
         direction = tuple(camera)
     else:
         raise RenderError("camera must be a name or a three-number direction")
 
     vector = np.asarray(direction, dtype=np.float64)
     length = np.linalg.norm(vector)
-    if not np.isfinite(length) or length < 1e-12:
+    if not np.isfinite(length) or length < NO_LENGTH:
         raise RenderError(f"camera direction {list(direction)} has no length")
     return vector / length
 
@@ -169,8 +178,8 @@ def render_png(
     compared for correctness, but "this many triangles, this projected size,
     these faces highlighted" can.
     """
-    if width < 16 or height < 16 or width > 4096 or height > 4096:
-        raise RenderError("width and height must be between 16 and 4096")
+    if not (MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE):
+        raise RenderError(f"width and height must be between {MIN_SIDE} and {MAX_SIDE}")
 
     mesh = tessellate(shape)
     vertices = mesh.vertices.astype(np.float64).reshape(-1, 3)
@@ -194,7 +203,7 @@ def render_png(
     big_width, big_height = width * SUPERSAMPLE, height * SUPERSAMPLE
     screen_plane = view[:, :2]
     extent = float(max(screen_plane.max(), -screen_plane.min()))
-    if extent < 1e-12:
+    if extent < NO_LENGTH:
         raise RenderError("the shape projects to a single point from this camera")
     scale = FIT * min(big_width, big_height) / (2.0 * extent)
 
@@ -262,7 +271,7 @@ def _shade(a: Vector3, b: Vector3, c: Vector3, light: Vector3) -> float:
     """
     normal = np.cross(b - a, c - a)
     length = np.linalg.norm(normal)
-    if length < 1e-15:
+    if length < NO_NORMAL:
         return AMBIENT
     return AMBIENT + (1.0 - AMBIENT) * abs(float((normal / length) @ light))
 
@@ -293,7 +302,7 @@ def _raster_triangle(
     x0, x1, x2 = number(xs, 0), number(xs, 1), number(xs, 2)
     y0, y1, y2 = number(ys, 0), number(ys, 1), number(ys, 2)
     area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-    if abs(area) < 1e-12:  # edge-on, contributes nothing this camera can see
+    if abs(area) < NO_LENGTH:  # edge-on, contributes nothing this camera can see
         return
 
     px = np.arange(min_x, max_x + 1, dtype=np.float64)[None, :] + 0.5

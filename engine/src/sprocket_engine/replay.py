@@ -54,9 +54,11 @@ _FAILED_AT = "sprocket_failed_at"
 
 
 def _tagged(error: Exception, feature: JSONObject, index: int) -> Exception:
-    """Records which feature failed, so the caller can name it to the user and
-    still export everything built before it. The exception keeps its own type,
-    because callers catch the op's own errors.
+    """Records which feature failed on the exception.
+
+    The caller can then name it to the user and still export everything built
+    before it. The exception keeps its own type, because callers catch the
+    op's own errors.
     """
     feature_id = feature.get("id")
     vars(error)[_FAILED_AT] = FailedAt(feature_id if isinstance(feature_id, str) else None, index)
@@ -200,7 +202,7 @@ def replay(
     cache_dir: Path | None = None,
     *,
     return_context: bool = False,
-) -> Compound | None | tuple[Compound | None, Context]:
+) -> Compound | tuple[Compound | None, Context] | None:
     """The shape after replaying features[:rollback_index], or None when that is empty.
 
     Returns the shape after replaying features[:rollback_index], or None when that prefix is

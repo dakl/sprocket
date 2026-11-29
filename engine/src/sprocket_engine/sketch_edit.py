@@ -38,7 +38,10 @@ type Action = Callable[[JSONObject, JSONObject, Project | None], JSONObject]
 
 
 def next_id(items: list[JSONObject], prefix: str) -> str:
-    """`<prefix><n>`, one past the highest in use, so a deleted id does not come back on another shape."""
+    """`<prefix><n>`, one past the highest in use.
+
+    So a deleted id does not come back on another shape.
+    """
     used = [
         int(item_id[len(prefix) :])
         for item in items
@@ -50,9 +53,10 @@ def next_id(items: list[JSONObject], prefix: str) -> str:
 
 
 def _list(feature: JSONObject, key: str) -> list[JSONObject]:
-    """The feature's `key` list. Its items are the feature's own objects, so
-    changing one changes the feature; a list that gains or loses an item is
-    written back with `_put`.
+    """The feature's `key` list.
+
+    Its items are the feature's own objects, so changing one changes the
+    feature. A list that gains or loses an item is written back with `_put`.
     """
     return json_objects(feature.get(key, []), repr(key))
 
@@ -89,7 +93,9 @@ def _changes(edit: JSONObject) -> JSONObject:
 def _object(edit: JSONObject, key: str) -> JSONObject:
     value = edit.get(key)
     if not isinstance(value, dict):
-        raise ValueError(f"'{key}' must be an object")
+        # ValueError, not TypeError: Document turns a ValueError from an edit
+        # into a DocumentError the person sees.
+        raise ValueError(f"'{key}' must be an object")  # noqa: TRY004
     return dict(value)
 
 
@@ -145,7 +151,10 @@ def _add_entity(
 def _add_reference(
     feature: JSONObject, edit: JSONObject, project: Project | None = None
 ) -> JSONObject:
-    """Projects an edge of an earlier sketch or body into this sketch, locked, as a construction entity."""
+    """Projects an edge of an earlier sketch or body into this sketch.
+
+    The new entity is locked, a construction entity.
+    """
     source = _object(edit, "source")
     if project is None:
         raise ValueError("projecting needs the document's earlier features to project from")
@@ -156,7 +165,7 @@ def _add_reference(
     try:
         fields = project(parse_reference(source))
     except Exception as exc:
-        raise ValueError(f"cannot project that: {exc}") from None
+        raise ValueError(f"cannot project that: {exc}") from exc
     entity: JSONObject = {
         "id": next_id(entities, "e"),
         **projected_json(fields),
@@ -174,7 +183,8 @@ def _update_entity(
     entity = entities[_index_of(entities, edit.get("entity_id"), "entity")]
     if entity.get("reference"):
         raise ValueError(
-            f"{entity['id']!r} is a projected reference and is locked: remove it, or change its source"
+            f"{entity['id']!r} is a projected reference and is locked: remove it, or change its "
+            "source"
         )
     entity.update(_changes(edit))
     return {"entity_id": entity["id"]}

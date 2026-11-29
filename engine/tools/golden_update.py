@@ -54,6 +54,7 @@ class Arguments(argparse.Namespace):
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Capture one golden case's expected files; returns the exit code."""
     parser = argparse.ArgumentParser(prog="golden-update", description=__doc__)
     _ = parser.add_argument("case", help=f"one of: {', '.join(CASES)}")
     _ = parser.add_argument(

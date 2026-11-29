@@ -1,3 +1,5 @@
+"""The revolve op: sweeps a sketch around an axis."""
+
 from build123d import Compound
 from build123d import revolve as b3d_revolve
 

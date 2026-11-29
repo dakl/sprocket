@@ -64,13 +64,16 @@ FORMAT_VERSION = 2
 # valid Python expression and would resolve to an undefined-name error.
 EXPRESSION_PREFIX = "="
 
+# Two numbers closer than this are the same number, as a solver's float noise.
+SAME_NUMBER = 1e-9
+
 _BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
     ast.Div: lambda a, b: a / b,
     ast.Mod: operator.mod,
-    ast.Pow: lambda a, b: _power(a, b),
+    ast.Pow: lambda a, b: _power(a, b),  # noqa: PLW0108  # _power is defined below this table
 }
 _UNARY: dict[type[ast.unaryop], Callable[[float], float]] = {
     ast.UAdd: operator.pos,
@@ -1232,7 +1235,7 @@ def _same_numbers(a: JSON, b: JSON) -> bool:
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same_numbers(x, y) for x, y in zip(a, b, strict=True))
     if isinstance(a, int | float) and isinstance(b, int | float) and not isinstance(a, bool):
-        return abs(a - b) < 1e-9
+        return abs(a - b) < SAME_NUMBER
     return a == b
 
 

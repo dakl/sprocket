@@ -1,3 +1,5 @@
+"""The sweep op: moves a profile along a path."""
+
 from build123d import Compound, Transition
 from build123d import sweep as b3d_sweep
 

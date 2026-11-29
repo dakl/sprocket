@@ -34,6 +34,10 @@ AXIS_NAMES = (
 # How far from an axis a normal may point and still be called "+Z". 1e-6 is
 # tighter than any real chamfer, so a 0.5 degree draft never reads as flat.
 AXIS_TOLERANCE = 1e-6
+# A handle is a letter and an index, so 'f0' is the shortest.
+MIN_HANDLE_LENGTH = 2
+# Two handles measure a distance and an angle between them.
+PAIR = 2
 
 # Which end of the bounding box a face has to sit against to earn "top of the
 # part". Tessellation and OCCT both round, so an exact comparison misses.
@@ -216,7 +220,7 @@ def describe(shape: Compound) -> Description:
 
 
 def _handle(handle: JSON) -> str:
-    if not isinstance(handle, str) or len(handle) < 2 or handle[0] not in "fe":
+    if not isinstance(handle, str) or len(handle) < MIN_HANDLE_LENGTH or handle[0] not in "fe":
         raise ValueError(f"handle {handle!r} must look like 'f0' or 'e3'")
     return handle
 
@@ -268,7 +272,7 @@ def measure(shape: Compound, handles: Sequence[JSON] | None = None) -> Measureme
         else:
             measured["length"] = round(item.length, 9)
         return measured
-    if len(items) == 2:
+    if len(items) == PAIR:
         first, second = (item.center() for item in items)
         measured = {
             "handles": names,

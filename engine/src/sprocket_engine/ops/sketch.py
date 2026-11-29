@@ -1,3 +1,5 @@
+"""The sketch op: a flat profile on a plane, and the checks and geometry it needs."""
+
 import math
 from collections.abc import Sequence
 from typing import TypedDict, cast, final
@@ -90,13 +92,18 @@ PLANE_SCHEMA: JSONObject = {
         {
             "type": "object",
             "required": ["name"],
-            "description": 'An origin plane moved along its normal, as {"name": "XY", "offset": 5}.',
+            "description": (
+                'An origin plane moved along its normal, as {"name": "XY", "offset": 5}.'
+            ),
             "properties": {"name": {"enum": ["XY", "XZ", "YZ"]}, "offset": OFFSET},
         },
         {
             "type": "object",
             "required": ["construct"],
-            "description": 'A construct plane feature (type `plane`), optionally moved along its normal: {"construct": "f3", "offset": 2}.',
+            "description": (
+                "A construct plane feature (type `plane`), optionally moved along its normal: "
+                '{"construct": "f3", "offset": 2}.'
+            ),
             "properties": {
                 "construct": {"type": "string", "description": "id of a plane feature"},
                 "offset": OFFSET,
@@ -136,7 +143,9 @@ ENTITY_SCHEMA: JSONObject = {
     "properties": {
         "id": {
             "type": "string",
-            "description": "Stable for the life of the sketch. Profiles and constraints refer to it.",
+            "description": (
+                "Stable for the life of the sketch. Profiles and constraints refer to it."
+            ),
         },
         "kind": {"enum": ["line", "arc", "circle"]},
         "p0": {**POINT2, "description": "line start"},
@@ -153,7 +162,9 @@ ENTITY_SCHEMA: JSONObject = {
         },
         "a1": {
             "type": "number",
-            "description": "arc end angle in radians. The arc runs counter-clockwise from a0 to a1.",
+            "description": (
+                "arc end angle in radians. The arc runs counter-clockwise from a0 to a1."
+            ),
         },
         "construction": {
             "type": "boolean",
@@ -162,10 +173,13 @@ ENTITY_SCHEMA: JSONObject = {
         "reference": {
             "type": "object",
             "description": (
-                "Marks a projected reference: this entity is an edge of an earlier sketch or body, projected onto this "
-                "sketch's plane and locked. Its numbers are refreshed from the source on every rebuild, so do not edit them. "
+                "Marks a projected reference: this entity is an edge of an earlier sketch or body, "
+                "projected onto this "
+                "sketch's plane and locked. Its numbers are refreshed from the source on every "
+                "rebuild, so do not edit them. "
                 '{"sketch": "f1", "entity": "e3"} names an entity of an earlier sketch. '
-                '{"feature": "f2", "edge": <selector>} names one straight or circular edge of that feature\'s body.'
+                '{"feature": "f2", "edge": <selector>} names one straight or circular edge of that '
+                "feature's body."
             ),
         },
     },
@@ -175,6 +189,9 @@ ENTITY_SCHEMA: JSONObject = {
 # may name it, as in `{"kind": "coincident", "a": "e1.c", "b": "origin"}`.
 # `axis_u` and `axis_v` are the lines through it along the plane's x and y
 # directions, for `{"kind": "point_on", "a": "e1.p0", "b": "axis_u"}`.
+# How close to vertical a face normal must be for the face to count as flat.
+FLAT_NORMAL_Z = 0.999
+
 ORIGIN = "origin"
 PLANE_REFERENCES = (ORIGIN, "axis_u", "axis_v")
 
@@ -213,7 +230,10 @@ CONSTRAINT_SCHEMA: JSONObject = {
         "kind": {"enum": [*sorted(CONSTRAINT_FIELDS)]},
         "e": {
             "type": "string",
-            "description": "the one entity or point a constraint acts on. For symmetric, the line the points mirror across",
+            "description": (
+                "the one entity or point a constraint acts on. For symmetric, the line the points "
+                "mirror across"
+            ),
         },
         "a": {
             "type": "string",
@@ -221,11 +241,15 @@ CONSTRAINT_SCHEMA: JSONObject = {
         },
         "b": {
             "type": "string",
-            "description": "second entity or point. For point_on, the line, circle or arc it lies on",
+            "description": (
+                "second entity or point. For point_on, the line, circle or arc it lies on"
+            ),
         },
         "value": {
             "type": "number",
-            "description": "mm for distance, distance_x, distance_y, radius and diameter; degrees for angle",
+            "description": (
+                "mm for distance, distance_x, distance_y, radius and diameter; degrees for angle"
+            ),
         },
     },
 }
@@ -356,8 +380,10 @@ def plane_ref(value: JSON) -> PlaneRef:
 
 
 def resolve_plane(plane_ref: PlaneRef, ctx: Context | None = None) -> Plane:
-    """The build123d Plane a sketch sits on. A face plane needs `ctx`, the
-    replay context, to find the face in an earlier feature's result.
+    """The build123d Plane a sketch sits on.
+
+    A face plane needs `ctx`, the replay context, to find the face in an
+    earlier feature's result.
     """
     if isinstance(plane_ref, str):
         return ORIGIN_PLANES[plane_ref]
@@ -413,22 +439,22 @@ def _face_plane(plane_ref: FacePlane, ctx: Context | None) -> Plane:
     if not isinstance(face, Face):
         msg = "a sketch plane selector must match a face"
         raise SelectorError(msg)
-    # A ruled loft's flat sides are B-spline surfaces, so ask whether it is flat, not what type it is.
+    # A ruled loft's flat sides are B-spline surfaces, so ask whether it is flat, not what
+    # type it is.
     if (
         face.geom_type != GeomType.PLANE
         and not GeomLib_IsPlanarSurface(BRep_Tool.Surface_s(face.wrapped), 1e-7).IsPlanar()
     ):
         raise ValueError(
-            f"a sketch needs a planar face, and the selector found a {face.geom_type.name.lower()} face"
+            f"a sketch needs a planar face, and the selector found a {face.geom_type.name.lower()} "
+            "face"
         )
     normal = face.normal_at(face.center()).normalized()
     origin = normal * normal.dot(face.center())
-    if abs(normal.Z) > 0.999:
-        x_dir = Vector(1, 0, 0)
-    else:
-        # A vertical or slanted face: v (= normal x x_dir) points as close to
-        # world up as it can.
-        x_dir = Vector(0, 0, 1).cross(normal).normalized()
+    # A flat face takes world X. A vertical or slanted face takes the x_dir that
+    # points v (= normal x x_dir) as close to world up as it can.
+    flat = abs(normal.Z) > FLAT_NORMAL_Z
+    x_dir = Vector(1, 0, 0) if flat else Vector(0, 0, 1).cross(normal).normalized()
     return Plane(origin=origin, z_dir=normal, x_dir=x_dir)
 
 
@@ -443,7 +469,12 @@ def plane_json(plane: Plane) -> ExplicitPlane:
 
 def _polygon_area(points: list[Point2]) -> float:
     return (
-        abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])))
+        abs(
+            sum(
+                x1 * y2 - x2 * y1
+                for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1], strict=True)
+            )
+        )
         / 2
     )
 
@@ -458,7 +489,8 @@ def _counter_clockwise(points: list[Point2]) -> list[Point2]:
     it here and the sign of `distance` means the same thing for every sketch.
     """
     signed_area = sum(
-        x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])
+        x1 * y2 - x2 * y1
+        for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1], strict=True)
     )
     return points if signed_area >= 0 else points[::-1]
 
@@ -559,7 +591,8 @@ def sketch_path(path_ref: PathRef, ctx: Context) -> Wire:
     sketch = ctx.sketch(path_ref["sketch"])
     if sketch is None or "entities" not in sketch:
         raise ProfileError(
-            f"path refers to {path_ref['sketch']!r}, which is not a sketch with entities earlier in the document"
+            f"path refers to {path_ref['sketch']!r}, which is not a sketch with entities earlier "
+            "in the document"
         )
     entities = sketch_entities(sketch)
     wanted = path_ref.get("entities")
@@ -568,7 +601,8 @@ def sketch_path(path_ref: PathRef, ctx: Context) -> Wire:
         missing = [entity_id for entity_id in wanted if entity_id not in known]
         if missing:
             raise ProfileError(
-                f"path names {', '.join(missing)}, which are not entities of sketch {path_ref['sketch']!r}"
+                f"path names {', '.join(missing)}, which are not entities of sketch "
+                f"{path_ref['sketch']!r}"
             )
         entities = [entity for entity in entities if entity["id"] in wanted]
     else:
@@ -577,7 +611,8 @@ def sketch_path(path_ref: PathRef, ctx: Context) -> Wire:
     wires = Wire.combine([plane * entity_edge(entity) for entity in entities], tol=FUZZY)
     if len(wires) != 1:
         raise ProfileError(
-            f"the path in sketch {path_ref['sketch']!r} is {len(wires)} separate pieces, not one chain"
+            f"the path in sketch {path_ref['sketch']!r} is {len(wires)} separate pieces, not one "
+            "chain"
         )
     return wires[0]
 
@@ -595,10 +630,11 @@ _ENTITY_FIELDS: dict[str, tuple[str, ...]] = {
 
 
 def check_entities(feature: SketchFeature) -> None:
-    """The checks a JSON Schema cannot make: fields per kind, unique ids, and
-    constraints that name something that exists. A constraint on a deleted
-    entity would otherwise replay fine and break the next time the viewer
-    solves the sketch.
+    """The checks a JSON Schema cannot make.
+
+    Those are fields per kind, unique ids, and constraints that name something
+    that exists. A constraint on a deleted entity would otherwise replay fine
+    and break the next time the viewer solves the sketch.
     """
     kinds: dict[str, str] = {}
     for entity in feature.get("entities", []):
@@ -616,11 +652,13 @@ def check_entities(feature: SketchFeature) -> None:
         entity_id, _, point = reference.partition(".")
         if entity_id not in kinds:
             raise ValueError(
-                f"constraint {constraint['kind']!r} refers to {reference!r}, and there is no entity {entity_id!r}"
+                f"constraint {constraint['kind']!r} refers to {reference!r}, and there is no "
+                f"entity {entity_id!r}"
             )
         if point and point not in _POINTS[kinds[entity_id]]:
             raise ValueError(
-                f"constraint {constraint['kind']!r} refers to {reference!r}, but a {kinds[entity_id]} has no point {point!r}"
+                f"constraint {constraint['kind']!r} refers to {reference!r}, but a "
+                f"{kinds[entity_id]} has no point {point!r}"
             )
 
     constraint_ids: set[str] = set()
@@ -739,6 +777,7 @@ def sketch_profiles(feature: SketchFeature) -> list[SketchProfile]:
 
 def _empty_sketch() -> Sketch:
     """A sketch with nothing closed in it yet, such as a lone construction line.
+
     build123d's own empty Sketch has no shape underneath, so the BREP cache
     cannot write it.
     """

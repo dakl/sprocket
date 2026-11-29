@@ -311,6 +311,13 @@ def _build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _document_path(request: JSON) -> Path:
+    document = _request_path(request, "document")
+    if document is None:
+        raise TypeError("'document' must be a path")
+    return document
+
+
 def _request_path(request: JSON, key: str) -> Path | None:
     if not isinstance(request, dict):
         raise TypeError("a build request must be a JSON object")
@@ -329,11 +336,8 @@ def _serve() -> int:
             continue
         try:
             request = parse_json(line)
-            document = _request_path(request, "document")
-            if document is None:
-                raise TypeError("'document' must be a path")
             success, output, failed_id = _build_document(
-                document,
+                _document_path(request),
                 _request_path(request, "step"),
                 _request_path(request, "stl"),
                 _request_path(request, "cache_dir"),

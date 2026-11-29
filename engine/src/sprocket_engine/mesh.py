@@ -323,7 +323,7 @@ def face_colours(shape: Compound, appearances: Sequence[JSONObject]) -> npt.NDAr
 def _text(appearance: JSONObject, key: str) -> str:
     value = appearance.get(key)
     if not isinstance(value, str):
-        raise ValueError(f"an appearance's {key!r} must be a string")
+        raise TypeError(f"an appearance's {key!r} must be a string")
     return value
 
 
@@ -350,9 +350,10 @@ def face_materials(
     shape: Compound | None,
     appearances: Sequence[JSONObject],
 ) -> Floats | None:
-    """(roughness, metalness) per face: each body's finish (`materials`, one per
-    run of `face_counts`), then appearances that name one. None when nothing has
-    a finish, so the buffer is left out.
+    """(roughness, metalness) per face, or None when nothing has a finish.
+
+    Each body's finish (`materials`, one per run of `face_counts`) comes first,
+    then the appearances that name one. None leaves the buffer out.
     """
     if not any(materials) and not any("material" in item for item in appearances):
         return None

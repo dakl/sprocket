@@ -1,3 +1,5 @@
+"""The chamfer op: cuts selected edges back to a flat bevel."""
+
 from build123d import Compound
 from build123d import chamfer as b3d_chamfer
 
@@ -29,5 +31,6 @@ SCHEMA: JSONObject = {
 
 @register("chamfer", SCHEMA)
 def apply(feature: ChamferFeature, ctx: Context) -> Compound:
+    """Chamfers the selected edges of `base` by `length`."""
     base = ctx.results[feature["base"]]
     return b3d_chamfer(resolve_edges(base, feature["edges"], ctx), length=feature["length"])

@@ -163,8 +163,10 @@ def _dragged(sketch: SolverSketch, drag: Drag) -> tuple[SolverSketch, list[str]]
 
 
 class _Build:
-    """One planegcs system for one sketch, with a map from each of its
-    constraint tags back to the index of the document constraint.
+    """One planegcs system for one sketch.
+
+    It maps each of its constraint tags back to the index of the document
+    constraint.
     """
 
     def __init__(self, sketch: SolverSketch, pinned: list[str] | None) -> None:
@@ -352,8 +354,10 @@ class _Build:
         raise ValueError(f"unknown constraint kind '{kind}'")
 
     def _fix(self, constraint: Constraint) -> list[ConstraintTag]:
-        """A point is fixed where it is. A whole entity fixes all its points,
-        and a whole circle holds its size too, as Fusion does.
+        """A point is fixed where it is.
+
+        A whole entity fixes all its points, and a whole circle holds its size
+        too, as Fusion does.
         """
         entity_id = _field(constraint, "e")
         whole: Entity | None

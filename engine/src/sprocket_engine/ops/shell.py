@@ -1,3 +1,5 @@
+"""The shell op: hollows a solid to a wall thickness, with chosen faces open."""
+
 from build123d import Compound, Face, Kind, Part, offset
 
 from sprocket_engine.b3d import cut

@@ -1,3 +1,5 @@
+"""The fillet op: rounds selected edges."""
+
 from build123d import Compound
 from build123d import fillet as b3d_fillet
 

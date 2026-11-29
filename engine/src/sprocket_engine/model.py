@@ -14,7 +14,7 @@ apart by a key: `"name" in plane` picks the named plane.
 import json
 from typing import Literal, NotRequired, Required, TypedDict, cast, final
 
-type JSON = None | bool | int | float | str | list[JSON] | dict[str, JSON]
+type JSON = bool | int | float | str | list[JSON] | dict[str, JSON] | None
 type JSONObject = dict[str, JSON]
 
 # ---- selectors ------------------------------------------------------------

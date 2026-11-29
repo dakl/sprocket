@@ -1,3 +1,5 @@
+"""The extrude_face op: pushes or pulls one planar face of a body."""
+
 from build123d import Compound, Face, Part
 from build123d import extrude as b3d_extrude
 
