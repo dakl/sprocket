@@ -18,4 +18,6 @@ declare global {
   var SketchSolver: typeof import("./sketch-solver.js");
   var SketchTools: typeof import("./sketch-tools.js");
   var WheelZoom: typeof import("./wheel-zoom.js");
+  /** sketcher.js: index.html calls it, and no checked file reads it. */
+  var createSketcher: unknown;
 }

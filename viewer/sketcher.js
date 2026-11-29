@@ -13,6 +13,70 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 // the end. A sketch that is already in the document is synced as you work: each
 // change goes to the engine as one update, and a change made somewhere else, by
 // an agent, is adopted here. Undo and redo are local to the sketcher either way.
+
+/**
+ * @typedef {import("three").Vector3} Vector3
+ * The plane a sketch is drawn on, as three.js vectors. `payload` or `ref` is
+ * what the document stores for it, when it has one.
+ * @typedef {{ origin: Vector3, normal: Vector3, xDir: Vector3, yDir: Vector3, ref?: unknown, payload?: unknown }} SketchPlane
+ * A sketch feature of the document, as the sketcher opens it.
+ * @typedef {{ id: string, entities: Entity[], constraints?: Constraint[] }} SketchFeature
+ * A shape to draw: an entity, or one before it has an id.
+ * @typedef {Omit<LineEntity, "id"> | Omit<CircleEntity, "id"> | Omit<ArcEntity, "id">} Shape
+ * A clicked or hovered point: where it is, and the sketch point or curve it snapped to.
+ * @typedef {{ uv: Uv, reference?: string | null, curve?: string | null, label?: string, align?: "horizontal" | "vertical" }} Placed
+ * An edge the pointer could project, and its outline in world space as point pairs.
+ * @typedef {{ ref: unknown, segments: Vector3[] }} ProjectPick
+ * @typedef {{ uv: Uv, hit: Hit | null, snap: Placed | null, project: ProjectPick | null | undefined }} Hover
+ * A pointer that went down in the select tool.
+ * @typedef {{ x: number, y: number, hit: Hit | null, uv: Uv, dragging: boolean, additive: boolean }} Press
+ * The open dimension box. `index` is the constraint it changes, or null for a new one.
+ * @typedef {{ constraint: Constraint, anchor: Uv, index?: number | null, selection?: string[], fillet?: string, offset?: { id: string, side: number, edited: boolean } }} OpenDimension
+ * @typedef {{ element: HTMLElement, anchor: Uv, index: number, dx: number, dy: number }} Label
+ * What a shape tool added: the new sketch, and the ids that tool's joins read.
+ * @typedef {{ sketch: Sketch, id?: string, ids?: string[], circle?: string, arcs?: string[], diagonals?: string[], startEnd?: string }} Added
+ * A shape from clicks: the sketch with it, what was added, and the new point each click joins.
+ * @typedef {{ next: Sketch | null | undefined, added: Added | null, joins: [Placed, string][] }} Made
+ *
+ * The sketch panel's elements.
+ * @typedef {object} SketchUi
+ * @property {HTMLElement[]} tools
+ * @property {HTMLButtonElement[]} constraints
+ * @property {HTMLElement} status
+ * @property {HTMLElement} state
+ * @property {HTMLElement} finish
+ * @property {HTMLElement | null} toggle
+ * @property {HTMLButtonElement | null} construction
+ * @property {HTMLButtonElement | null} mirror
+ * @property {HTMLElement} cancel
+ * @property {HTMLElement} labels
+ * @property {HTMLInputElement} dimension
+ * @property {HTMLInputElement | null} sides
+ *
+ * What the viewer gives the sketcher (createSketcher in index.html).
+ * @typedef {object} SketchHost
+ * @property {typeof import("three")} THREE
+ * @property {import("three").Scene} scene
+ * @property {import("three").Camera} camera
+ * @property {import("three").WebGLRenderer} renderer
+ * @property {(hex: number) => import("three").Color} srgb
+ * @property {typeof import("./sketch-model.js")} model
+ * @property {typeof import("./sketch-solver.js")} solver
+ * @property {(event: MouseEvent) => import("three").Ray} rayFor
+ * @property {(pixels: number, point: Vector3) => number} worldRadius
+ * @property {() => { name: string, direction: Vector3 }[]} visibleAxes
+ * @property {(enabled: boolean) => void} setCameraEnabled
+ * @property {() => void} cancel
+ * @property {(message: NewFeature) => void} commit
+ * @property {() => void} close
+ * @property {(id: string, shape: Sketch) => Promise<unknown>} updateSketch
+ * @property {(id: string) => Promise<Sketch | null>} fetchSketch
+ * @property {(plane: SketchPlane) => unknown} planePayload
+ * @property {(event: MouseEvent) => ProjectPick | null} pickProjectable
+ * @property {(plane: SketchPlane, ref: unknown) => Promise<{ source: EntityReference, entity: Shape }>} projectReference
+ * @property {SketchUi} ui
+ */
+
 ((root) => {
   const TWO_PI = 2 * Math.PI;
   const SNAP_PIXELS = 10;
@@ -27,6 +91,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     origin: 0xff_6b_6b,
     reference: 0xc7_7d_ff,
   };
+  /** @type {Record<string, string>} */
   const TOOL_KEYS = {
     s: "select",
     l: "line",
@@ -40,6 +105,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     e: "extend",
     o: "offset",
   };
+  /** @type {Record<string, string>} */
   const HINTS = {
     select: "Click to select, drag to move. Delete removes.",
     line: "Click to start a line, click again to place its end. Esc ends the chain.",
@@ -60,9 +126,12 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     "tangent-arc": "Click the end of a line or arc, then where the arc ends",
   };
   // In the dimension box, between two points: which way to measure.
+  /** @type {Record<string, string>} */
   const ORIENTATIONS = { a: "aligned", h: "horizontal", v: "vertical" };
+  const LINE_END = "Click the line's end";
+  /** @type {Record<string, string[]>} */
   const PLACING = {
-    line: ["Click the line's end"],
+    line: [LINE_END],
     rectangle: ["Click the opposite corner"],
     circle: ["Click a point on the circle"],
     arc: ["Click the arc's end", "Click a point the arc passes through"],
@@ -76,6 +145,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
   const BUTTON_TOOLS = ["center-rectangle", "polygon", "slot", "circle-3", "tangent-arc"];
   // Tools that place points, so a click snaps to points and curves.
   const DRAWING = ["line", "rectangle", "circle", "arc", ...BUTTON_TOOLS];
+  /** @type {Record<string, string>} */
   const GLYPHS = {
     coincident: "•",
     point_on: "∘",
@@ -90,7 +160,29 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
   };
   const UNDO_LIMIT = 100;
   const STALE = SKETCHER_BASED_ON_REVISION;
+  /**
+   * A deep copy, through JSON: sketches hold only numbers, strings and arrays.
+   * @template T
+   * @param {T} value
+   * @returns {T}
+   */
   const copy = (value) => JSON.parse(JSON.stringify(value));
+  /** @type {(message: string) => never} */
+  const fail = (message) => {
+    throw new Error(message);
+  };
+  /**
+   * Item `index` of `items`. Throws when there is none: a tool reads only the clicks it waited for.
+   * @template T
+   * @param {T[]} items
+   * @param {number} index
+   * @returns {T}
+   */
+  const nth = (items, index) => items[index] ?? fail(`no item ${index}`);
+  /** @type {(error: unknown) => string} */
+  const messageOf = (error) => (error instanceof Error ? error.message : String(error));
+  /** @type {(point: Placed, reference: string) => [Placed, string]} */
+  const joinOf = (point, reference) => [point, reference];
   const CONSTRAINTS = [
     "coincident",
     "point_on",
@@ -104,8 +196,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     "symmetric",
   ];
 
+  /** @type {Record<string, string>} */
   const SNAP_NAMES = { origin: "Origin", p0: "Endpoint", p1: "Endpoint", c: "Centre" };
   const VALUE_KINDS = ["distance", "distance_x", "distance_y", "radius", "diameter", "angle"];
+  /** @type {Record<string, (value: number) => string>} */
   const FORMAT = {
     distance: (value) => value.toFixed(2),
     distance_x: (value) => `↔ ${value.toFixed(2)}`,
@@ -118,18 +212,21 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
   /// For each button tool, which new point each click joins: [[snapped, fresh]].
   /// A point clicked on an existing point or curve stays on it.
+  /** @type {Record<string, (points: Placed[], added: Added) => [Placed, string][]>} */
   const BUTTON_JOINS = {
-    "center-rectangle": (points, added) => [[points[1], `${added.ids[2]}.p0`]],
+    "center-rectangle": (points, added) => [
+      joinOf(nth(points, 1), `${nth(added.ids ?? [], 2)}.p0`),
+    ],
     polygon: (points, added) => [
-      [points[0], `${added.circle}.c`],
-      [points[1], `${added.ids[0]}.p0`],
+      joinOf(nth(points, 0), `${added.circle}.c`),
+      joinOf(nth(points, 1), `${nth(added.ids ?? [], 0)}.p0`),
     ],
     slot: (points, added) => [
-      [points[0], `${added.arcs[0]}.c`],
-      [points[1], `${added.arcs[1]}.c`],
+      joinOf(nth(points, 0), `${nth(added.arcs ?? [], 0)}.c`),
+      joinOf(nth(points, 1), `${nth(added.arcs ?? [], 1)}.c`),
     ],
     "tangent-arc": (points, added) => [
-      [points[1], `${added.id}.${added.startEnd === "p0" ? "p1" : "p0"}`],
+      joinOf(nth(points, 1), `${added.id}.${added.startEnd === "p0" ? "p1" : "p0"}`),
     ],
   };
 
@@ -138,6 +235,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
   class Sketcher {
     /// For each drawing tool, the shape the next click would finish, from the
     /// first point to the pointer.
+    /** @type {Record<string, (from: Uv, to: Uv) => Uv[]>} */
     previews = {
       line: (from, to) => [from, to],
       rectangle: (from, to) => [from, [to[0], from[1]], to, [from[0], to[1]], from],
@@ -147,62 +245,76 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         if (this.pending.length === 1) {
           return [from, to];
         }
-        const arc = this.model.arcThrough(from, this.pending[1].uv, to);
-        return arc ? this.polyline({ kind: "arc", ...arc }) : [from, this.pending[1].uv];
+        const through = nth(this.pending, 1).uv;
+        const arc = this.model.arcThrough(from, through, to);
+        return arc ? this.polyline({ kind: "arc", ...arc }) : [from, through];
       },
     };
 
     /// For each button tool, its new curves from the clicked points `uv`, on
     /// `base`, or null when it needs more points.
+    /** @type {Record<string, (base: Sketch, uv: Uv[], points: Placed[], partial: boolean) => Added | null>} */
     shapeBuilders = {
-      "center-rectangle": (base, uv) => this.model.addCenterRectangle(base, uv[0], uv[1]),
-      polygon: (base, uv) => this.model.addPolygon(base, uv[0], uv[1], this.sides()),
-      slot: (base, uv) =>
-        uv.length < 3
-          ? null
-          : this.model.addSlot(base, uv[0], uv[1], this.model.slotRadius(uv[0], uv[1], uv[2])),
-      "circle-3": (base, uv) =>
-        uv.length < 3 ? null : this.model.addCircleThrough(base, uv[0], uv[1], uv[2]),
+      "center-rectangle": (base, uv) => this.model.addCenterRectangle(base, nth(uv, 0), nth(uv, 1)),
+      polygon: (base, uv) => this.model.addPolygon(base, nth(uv, 0), nth(uv, 1), this.sides()),
+      slot: (base, uv) => {
+        const [a, b, side] = uv;
+        return a && b && side
+          ? this.model.addSlot(base, a, b, this.model.slotRadius(a, b, side))
+          : null;
+      },
+      "circle-3": (base, uv) => {
+        const [a, b, c] = uv;
+        return a && b && c ? this.model.addCircleThrough(base, a, b, c) : null;
+      },
       "tangent-arc": (base, uv, points, partial) => this.tangentArcShape(base, uv, points, partial),
     };
 
     /// For each drawing tool, its shape from the clicked points: {next, added,
     /// joins}, with `next` null when the shape has no size. `joins` pairs each
     /// click with the new point it becomes.
+    /** @type {Record<string, (points: Placed[]) => Made>} */
     drawn = {
       line: (points) => {
-        const added = this.model.addLine(this.sketch, points[0].uv, points[1].uv);
-        const joins = [
-          [points[0], `${added.id}.p0`],
-          [points[1], `${added.id}.p1`],
-        ];
-        const next = points[1].align
-          ? this.model.withConstraint(added.sketch, { kind: points[1].align, e: added.id })
+        const [first, second] = [nth(points, 0), nth(points, 1)];
+        const added = this.model.addLine(this.sketch, first.uv, second.uv);
+        const joins = [joinOf(first, `${added.id}.p0`), joinOf(second, `${added.id}.p1`)];
+        const next = second.align
+          ? this.model.withConstraint(added.sketch, { kind: second.align, e: added.id })
           : added.sketch;
         return { next, added, joins };
       },
       rectangle: (points) => {
-        const added = this.model.addRectangle(this.sketch, points[0].uv, points[1].uv);
+        const [first, second] = [nth(points, 0), nth(points, 1)];
+        const added = this.model.addRectangle(this.sketch, first.uv, second.uv);
         const joins = added
-          ? [
-              [points[0], `${added.ids[0]}.p0`],
-              [points[1], `${added.ids[2]}.p0`],
-            ]
+          ? [joinOf(first, `${nth(added.ids, 0)}.p0`), joinOf(second, `${nth(added.ids, 2)}.p0`)]
           : [];
         return { next: added?.sketch, added, joins };
       },
       circle: (points) => {
-        const r = Math.hypot(points[1].uv[0] - points[0].uv[0], points[1].uv[1] - points[0].uv[1]);
-        const added = r > 1e-6 ? this.model.addCircle(this.sketch, points[0].uv, r) : null;
-        return { next: added?.sketch, added, joins: added ? [[points[0], `${added.id}.c`]] : [] };
+        const [centre, edge] = [nth(points, 0), nth(points, 1)];
+        const r = Math.hypot(edge.uv[0] - centre.uv[0], edge.uv[1] - centre.uv[1]);
+        const added = r > 1e-6 ? this.model.addCircle(this.sketch, centre.uv, r) : null;
+        return {
+          next: added?.sketch,
+          added,
+          joins: added ? [joinOf(centre, `${added.id}.c`)] : [],
+        };
       },
       arc: (points) => {
-        const added = this.model.addArc(this.sketch, points[0].uv, points[1].uv, points[2].uv);
+        const added = this.model.addArc(
+          this.sketch,
+          nth(points, 0).uv,
+          nth(points, 1).uv,
+          nth(points, 2).uv,
+        );
         return { next: added?.sketch, added, joins: added ? this.arcJoins(points, added) : [] };
       },
     };
 
     /// For the tools a press does more than place a point with, what it does.
+    /** @type {Record<string, (event: MouseEvent) => void>} */
     presses = {
       trim: (event) => this.cutClick(this.selectionUnder(event)),
       extend: (event) => this.cutClick(this.selectionUnder(event)),
@@ -242,6 +354,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     };
 
     /// The keys of the sketch itself, by the lower case of event.key.
+    /** @type {Record<string, (event: KeyboardEvent) => void>} */
     keys = {
       escape: () => this.stepBack(),
       enter: () => {
@@ -263,9 +376,11 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       },
     };
 
+    /** @param {SketchHost} host */
     constructor(host) {
       this.host = host;
       this.initState();
+      this.initDocumentState();
       this.THREE = this.host.THREE;
       this.scene = this.host.scene;
       this.camera = this.host.camera;
@@ -276,6 +391,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.scene.add(this.group);
       this.ui = this.host.ui;
       this.sketch = this.model.emptySketch();
+      this.snapMarker = document.createElement("div");
       this.snapMarker.className = "sketch-snap";
       this.snapMarker.style.display = "none";
       this.snapMarker.innerHTML = '<span class="glyph"></span><span class="text"></span>';
@@ -287,50 +403,74 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     /// The state a sketcher starts with. Set here, not as class fields, so Biome
     /// does not read each one's first value as its only type.
     initState() {
-      this.gcsPromise = null;
-      this.gcs = null;
-
+      /** @type {SketchPlane | null} */
       this.plane = null;
-      this.editing = null; // the feature being redrawn, or null for a new sketch
+      /** @type {SketchFeature | null} the feature being redrawn, or null for a new sketch */
+      this.editing = null;
+      /** @type {Record<string, string>} */
       this.states = {};
+      /** @type {number | null} */
       this.dof = null;
+      /** @type {string} */
       this.tool = "select";
-      this.pending = []; // points placed for the shape in progress: {uv, reference}
-      this.hover = null; // {uv, hit}
-      this.selection = []; // entity ids and point references
-      this.press = null; // a pointer that went down in the select tool: {x, y, hit, uv, dragging}
-      this.dimension = null; // the open dimension box: {constraint, anchor, index}
+      /** @type {Placed[]} points placed for the shape in progress */
+      this.pending = [];
+      /** @type {Hover | null} */
+      this.hover = null;
+      /** @type {string[]} entity ids and point references */
+      this.selection = [];
+      /** @type {Press | null} */
+      this.press = null;
+      /** @type {OpenDimension | null} */
+      this.dimension = null;
       this.message = "";
-      this.offsetPreview = null; // polylines of the offset the open box would make
+      /** @type {Uv[][] | null} polylines of the offset the open box would make */
+      this.offsetPreview = null;
       this.active = false;
       this.dirty = false;
-      this.selectedConstraint = null; // id of the glyph or dimension label that is selected
-      this.conflicting = []; // ids of the constraints the last refused change ran into
+      /** @type {string | null} id of the glyph or dimension label that is selected */
+      this.selectedConstraint = null;
+      /** @type {string[]} ids of the constraints the last refused change ran into */
+      this.conflicting = [];
       this.showConstraints = true;
+      /** @type {string | null} */
+      this.chainStart = null;
+      this.projecting = false;
+    }
+
+    /// The state that ties the sketcher to the document and the screen: the
+    /// solver, undo, syncing and the labels.
+    initDocumentState() {
+      /** @type {Promise<Gcs> | null} */
+      this.gcsPromise = null;
+      /** @type {Gcs | null} */
+      this.gcs = null;
+      /** @type {Sketch[]} */
       this.undoStack = [];
+      /** @type {Sketch[]} */
       this.redoStack = [];
       // Only for a sketch already in the document: what the document holds as of
       // the last sync, what the sketch was when it opened, and the queue of syncs.
       this.liveSync = false;
+      /** @type {Sketch | null} */
       this.synced = null;
+      /** @type {Sketch | null} */
       this.original = null;
+      /** @type {Promise<void>} */
       this.queue = Promise.resolve();
 
+      /** @type {import("three").Points | null} */
       this.dots = null;
 
-      // --- The snap marker -----------------------------------------------------------
-      this.snapMarker = document.createElement("div");
-
       // --- Dimension labels -----------------------------------------------------
+      /** @type {Label[]} */
       this.labels = [];
 
       // Labels are kept between renders and matched by constraint id and position.
       // Rebuilding them on every render would replace the element under the mouse
       // between the two clicks of a double-click, and the second click would miss.
+      /** @type {Map<string, HTMLElement>} */
       this.elements = new Map();
-      this.chainStart = null;
-
-      this.projecting = false;
     }
 
     /// Connects the sketch panel's buttons and fields to the sketcher.
@@ -374,32 +514,49 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     // --- Plane geometry ----------------------------------------------------
-    toWorld([u, v]) {
-      return this.plane.origin
-        .clone()
-        .addScaledVector(this.plane.xDir, u)
-        .addScaledVector(this.plane.yDir, v);
+    /** The plane of the open sketch. Throws when none is open. */
+    planeNow() {
+      return this.plane ?? fail("No sketch is open");
     }
 
+    /** @param {Uv} uv */
+    toWorld([u, v]) {
+      const plane = this.planeNow();
+      return plane.origin.clone().addScaledVector(plane.xDir, u).addScaledVector(plane.yDir, v);
+    }
+
+    /**
+     * @param {MouseEvent} event
+     * @returns {Uv | null}
+     */
     pointerUv(event) {
+      const plane = this.planeNow();
       const ray = this.host.rayFor(event);
       const target = new this.THREE.Vector3();
       const infinite = new this.THREE.Plane().setFromNormalAndCoplanarPoint(
-        this.plane.normal,
-        this.plane.origin,
+        plane.normal,
+        plane.origin,
       );
       if (!ray.intersectPlane(infinite, target)) {
         return null;
       }
-      const local = target.sub(this.plane.origin);
-      return [local.dot(this.plane.xDir), local.dot(this.plane.yDir)];
+      const local = target.sub(plane.origin);
+      return [local.dot(plane.xDir), local.dot(plane.yDir)];
     }
 
     /// A pick radius of `pixels` on screen, in mm on the plane.
+    /**
+     * @param {number} pixels
+     * @param {Uv} [uv]
+     */
     radius(pixels, uv) {
       return this.host.worldRadius(pixels, this.toWorld(uv || [0, 0]));
     }
 
+    /**
+     * @param {Shape} entity
+     * @returns {Uv[]}
+     */
     polyline(entity) {
       if (entity.kind === "line") {
         return [entity.p0, entity.p1];
@@ -407,17 +564,27 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       const steps = entity.kind === "circle" ? 72 : 48;
       const [from, to] = entity.kind === "circle" ? [0, TWO_PI] : [entity.a0, entity.a1];
       return Array.from({ length: steps + 1 }, (_, index) => {
-        const angle = from + ((to - from) * index) / steps;
-        return [entity.c[0] + entity.r * Math.cos(angle), entity.c[1] + entity.r * Math.sin(angle)];
+        /** @type {Uv} */
+        const point = [
+          entity.c[0] + entity.r * Math.cos(from + ((to - from) * index) / steps),
+          entity.c[1] + entity.r * Math.sin(from + ((to - from) * index) / steps),
+        ];
+        return point;
       });
     }
 
     // --- Drawing the sketch --------------------------------------------------
+    /** @param {{ geometry: { dispose(): void }, material: { dispose(): void } }} object */
     dispose(object) {
       object.geometry.dispose();
       object.material.dispose();
     }
 
+    /**
+     * @param {Uv[]} points
+     * @param {number} colour
+     * @param {boolean} [dashed]
+     */
     line(points, colour, dashed) {
       const geometry = new this.THREE.BufferGeometry().setFromPoints(
         points.map((point) => this.toWorld(point)),
@@ -439,6 +606,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Straight pieces in world space, as the pairs of points they run between.
+    /**
+     * @param {Vector3[]} points
+     * @param {number} colour
+     */
     segments(points, colour) {
       const object = new this.THREE.LineSegments(
         new this.THREE.BufferGeometry().setFromPoints(points),
@@ -448,6 +619,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return object;
     }
 
+    /** @param {string} id */
     isReferenceEntity(id) {
       return this.sketch.entities.some((entity) => entity.id === id && entity.reference);
     }
@@ -459,6 +631,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return constraint ? this.model.constraintEntities(this.sketch, constraint) : [];
     }
 
+    /** @param {string} id */
     colourOf(id) {
       if (this.selection.includes(id) || this.chosen().includes(id)) {
         return COLOURS.selected;
@@ -484,7 +657,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           this.line(
             this.polyline(entity),
             this.colourOf(entity.id),
-            entity.construction || entity.reference,
+            Boolean(entity.construction || entity.reference),
           ),
         );
       }
@@ -500,8 +673,13 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     clearGroup() {
-      while (this.group.children.length > 0) {
-        this.dispose(this.group.children.pop());
+      // The group holds only the lines and points render() made.
+      for (const child of this.group.children.splice(0).reverse()) {
+        this.dispose(
+          /** @type {{ geometry: { dispose(): void }, material: { dispose(): void } }} */ (
+            /** @type {unknown} */ (child)
+          ),
+        );
       }
     }
 
@@ -553,6 +731,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       );
     }
 
+    /** @param {string} reference */
     dotColour(reference) {
       if (this.selection.includes(reference)) {
         return COLOURS.selected;
@@ -568,8 +747,13 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// What the next click would snap to, in words: "Centre", "On circle".
+    /** @param {Placed} snapped */
     snapName(snapped) {
-      return snapped.reference ? SNAP_NAMES[snapped.reference.split(".").pop()] : snapped.label;
+      return (
+        (snapped.reference
+          ? SNAP_NAMES[snapped.reference.split(".").pop() ?? ""]
+          : snapped.label) ?? ""
+      );
     }
 
     renderSnap() {
@@ -579,15 +763,22 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return;
       }
       this.snapMarker.dataset.kind = snapped.reference ? "point" : "curve";
-      this.snapMarker.lastChild.textContent = this.snapName(snapped);
+      const text = this.snapMarker.lastChild;
+      if (text) {
+        text.textContent = this.snapName(snapped);
+      }
     }
 
     /// The shape the next click would finish, following the pointer.
     previewShape() {
-      if (!(this.hover && this.pending.length > 0 && Object.hasOwn(this.previews, this.tool))) {
+      const preview = Object.hasOwn(this.previews, this.tool)
+        ? this.previews[this.tool]
+        : undefined;
+      const [first] = this.pending;
+      if (!(this.hover && first && preview)) {
         return null;
       }
-      return this.previews[this.tool](this.pending[0].uv, this.hover.uv);
+      return preview(first.uv, this.hover.uv);
     }
 
     /// For the shapes of several curves: every curve the next click would add.
@@ -605,7 +796,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
       return this.pending.length > 1
         ? [this.pending.map((point) => point.uv).concat([this.hover.uv])]
-        : [[this.pending[0].uv, this.hover.uv]];
+        : [[nth(this.pending, 0).uv, this.hover.uv]];
     }
 
     sides() {
@@ -614,11 +805,19 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// The new curves for a button tool from its clicked points, on `base`.
     /// With `partial` (a preview), a tangent arc is only its curve.
+    /**
+     * @param {Placed[]} points
+     * @param {Sketch} base
+     * @param {boolean} partial
+     */
     buildShape(points, base, partial) {
-      if (!Object.hasOwn(this.shapeBuilders, this.tool)) {
+      const build = Object.hasOwn(this.shapeBuilders, this.tool)
+        ? this.shapeBuilders[this.tool]
+        : undefined;
+      if (!build) {
         return null;
       }
-      return this.shapeBuilders[this.tool](
+      return build(
         base,
         points.map((point) => point.uv),
         points,
@@ -626,13 +825,21 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       );
     }
 
+    /**
+     * @param {Sketch} base
+     * @param {Uv[]} uv
+     * @param {Placed[]} points
+     * @param {boolean} partial
+     * @returns {Added | null}
+     */
     tangentArcShape(base, uv, points, partial) {
-      const start = points[0].reference;
-      if (!start) {
+      const start = points[0]?.reference;
+      const [from, to] = uv;
+      if (!(start && from && to)) {
         return null;
       }
       const direction = this.model.exitDirection(this.sketch, start);
-      const made = direction && this.model.tangentArcThrough(uv[0], direction, uv[1]);
+      const made = direction && this.model.tangentArcThrough(from, direction, to);
       if (!made) {
         return null;
       }
@@ -641,34 +848,43 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           sketch: { entities: [{ id: "preview", kind: "arc", ...made.arc }], constraints: [] },
         };
       }
-      return this.model.addTangentArc(base, start, uv[1]);
+      return this.model.addTangentArc(base, start, to);
     }
 
     /// The label element `key`, made on first use, showing `text` for the constraint at `index`.
+    /**
+     * @param {string} key
+     * @param {string} text
+     * @param {string} className
+     * @param {{ constraint: Constraint, index: number }} at
+     */
     labelFor(key, text, className, { constraint, index }) {
       let element = this.elements.get(key);
       if (!element) {
-        element = document.createElement("div");
-        element.addEventListener("click", (event) => {
+        const made = document.createElement("div");
+        made.addEventListener("click", (event) => {
           event.stopPropagation();
-          this.selectConstraint(element.dataset.constraintId);
+          this.selectConstraint(made.dataset.constraintId ?? null);
         });
-        this.ui.labels.appendChild(element);
-        this.elements.set(key, element);
+        this.ui.labels.appendChild(made);
+        this.elements.set(key, made);
+        element = made;
       }
       element.className =
         className +
         (constraint.id === this.selectedConstraint ? " selected" : "") +
-        (this.conflicting.includes(constraint.id) ? " conflict" : "");
+        (this.conflicting.includes(constraint.id ?? "") ? " conflict" : "");
       element.textContent = text;
       element.dataset.constraint = String(index);
-      element.dataset.constraintId = constraint.id;
+      element.dataset.constraintId = constraint.id ?? "";
       return element;
     }
 
     renderLabels() {
+      /** @type {Set<string>} */
       const wanted = new Set();
       this.labels = [];
+      /** @type {Map<string, number>} */
       const stacked = new Map();
       for (const [index, constraint] of this.sketch.constraints.entries()) {
         if (VALUE_KINDS.includes(constraint.kind)) {
@@ -683,6 +899,11 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
     }
 
+    /**
+     * @param {Constraint} constraint
+     * @param {number} index
+     * @param {Set<string>} wanted
+     */
     addDimensionLabel(constraint, index, wanted) {
       const anchor = this.model.dimensionAnchor(this.sketch, constraint);
       if (!anchor) {
@@ -690,9 +911,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
       const key = `${constraint.id}:dimension`;
       wanted.add(key);
+      const format = FORMAT[constraint.kind];
       const element = this.labelFor(
         key,
-        FORMAT[constraint.kind](constraint.value),
+        format ? format(constraint.value ?? 0) : "",
         "sketch-dimension-label",
         { constraint, index },
       );
@@ -704,6 +926,12 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.labels.push({ element, anchor, index, dx: 6, dy: -22 });
     }
 
+    /**
+     * @param {Constraint} constraint
+     * @param {number} index
+     * @param {Set<string>} wanted
+     * @param {Map<string, number>} stacked
+     */
     addGlyphs(constraint, index, wanted, stacked) {
       for (const [position, anchor] of this.model.glyphAnchors(this.sketch, constraint).entries()) {
         // Glyphs that land on one spot sit side by side, not on top of each other.
@@ -712,7 +940,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         stacked.set(spot, beside + 1);
         const key = `${constraint.id}:${position}`;
         wanted.add(key);
-        const element = this.labelFor(key, GLYPHS[constraint.kind], "sketch-glyph", {
+        const element = this.labelFor(key, GLYPHS[constraint.kind] ?? "", "sketch-glyph", {
           constraint,
           index,
         });
@@ -721,21 +949,29 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
     }
 
+    /** @param {Constraint} constraint */
     describe(constraint) {
       return this.model.describeConstraint(constraint);
     }
 
+    /** @param {string | null} id */
     selectConstraint(id) {
       this.selectedConstraint = id;
       this.selection = [];
       this.conflicting = [];
+      const constraint = this.sketch.constraints.find((item) => item.id === id);
       this.setMessage(
-        this.describe(this.sketch.constraints.find((constraint) => constraint.id === id)) +
-          " is selected. Delete removes it.",
+        constraint ? `${this.describe(constraint)} is selected. Delete removes it.` : "",
       );
       this.render();
     }
 
+    /**
+     * @param {HTMLElement} element
+     * @param {Uv} anchor
+     * @param {number} dx
+     * @param {number} dy
+     */
     placeAt(element, anchor, dx, dy) {
       const rect = this.renderer.domElement.getBoundingClientRect();
       const projected = this.toWorld(anchor).project(this.camera);
@@ -760,6 +996,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
     }
 
+    /** @param {OpenDimension} open */
     openDimension(open) {
       this.dimension = open;
       this.ui.dimension.style.display = "block";
@@ -772,7 +1009,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         open.selection &&
         open.selection.length === 1;
       this.ui.dimension.style.pointerEvents = waitsForSecondPick ? "none" : "";
-      this.ui.dimension.value = open.constraint.value.toFixed(
+      this.ui.dimension.value = (open.constraint.value ?? 0).toFixed(
         open.constraint.kind === "angle" ? 1 : 2,
       );
       this.ui.dimension.focus();
@@ -796,18 +1033,23 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     acceptDimension() {
+      const open = this.dimension;
+      if (!open) {
+        return;
+      }
       const value = Number.parseFloat(this.ui.dimension.value);
-      if (!Number.isFinite(value) || (value <= 0 && this.dimension.constraint.kind !== "angle")) {
+      if (!Number.isFinite(value) || (value <= 0 && open.constraint.kind !== "angle")) {
         this.setMessage("Type a number above zero");
         return;
       }
-      if (this.dimension.offset) {
+      if (open.offset) {
         this.attempt(() => this.acceptOffset(value));
         return;
       }
-      if (this.dimension.fillet) {
+      const { fillet } = open;
+      if (fillet) {
         this.attempt(() => {
-          if (this.change(this.model.addFillet(this.sketch, this.dimension.fillet, value).sketch)) {
+          if (this.change(this.model.addFillet(this.sketch, fillet, value).sketch)) {
             this.closeDimension();
           }
         });
@@ -817,32 +1059,36 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// A new dimension, or a changed one, with `value`.
+    /** @param {number} value */
     acceptConstraint(value) {
-      const constraint = { ...this.dimension.constraint, value };
+      const open = this.dimension;
+      if (!open) {
+        return;
+      }
+      const constraint = { ...open.constraint, value };
       const next =
-        this.dimension.index === null || this.dimension.index === undefined
+        open.index === null || open.index === undefined
           ? this.model.withConstraint(this.sketch, constraint)
-          : this.model.replaceConstraint(this.sketch, this.dimension.index, constraint);
+          : this.model.replaceConstraint(this.sketch, open.index, constraint);
       if (this.change(next)) {
         this.closeDimension();
       }
     }
 
     /// Runs `edit`, showing the message of any Error it throws.
+    /** @param {() => void} edit */
     attempt(edit) {
       try {
         edit();
       } catch (error) {
-        this.setMessage(error.message);
+        this.setMessage(messageOf(error));
       }
     }
 
+    /** @param {number} value */
     acceptOffset(value) {
-      const made = root.SketchTools.offsetChain(
-        this.sketch,
-        this.dimension.offset.id,
-        this.dimension.offset.side * value,
-      );
+      const offset = this.dimension?.offset ?? fail("No offset is open");
+      const made = root.SketchTools.offsetChain(this.sketch, offset.id, offset.side * value);
       if (!this.change(made.sketch)) {
         return;
       }
@@ -854,6 +1100,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     // --- Changing the sketch ---------------------------------------------------
+    /** @param {string} text */
     setMessage(text) {
       this.message = text;
       this.renderPanel();
@@ -862,6 +1109,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     /// Solves `next` and adopts it, or refuses and says why. Every edit goes
     /// through here, so a constraint that contradicts the others is turned
     /// away with the sketch untouched.
+    /**
+     * @param {Sketch} next
+     * @param {{ drag?: Drag }} [options]
+     */
     change(next, options) {
       if (!this.gcs) {
         return false;
@@ -879,7 +1130,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       ({ sketch: this.sketch } = solved);
       this.dirty = true;
       this.conflicting = [];
-      this.refreshStates(options?.drag);
+      this.refreshStates(dragging);
       this.message = "";
       this.render();
       if (!dragging) {
@@ -889,14 +1140,18 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Says which constraints `next` ran into.
+    /**
+     * @param {Sketch} next
+     * @param {SolveResult} solved
+     */
     refuse(next, solved) {
       // The solver reports every constraint in the clashing group, which can
       // be most of a rectangle. The dimensions are what a person set on
       // purpose, so name those, and fall back to the group when there are none.
-      const named = solved.conflicting.map((index) => next.constraints[index]).filter(Boolean);
+      const named = solved.conflicting.flatMap((index) => next.constraints[index] ?? []);
       const dimensions = named.filter((constraint) => VALUE_KINDS.includes(constraint.kind));
       const shown = (dimensions.length > 0 ? dimensions : named).slice(0, 3);
-      this.conflicting = shown.map((constraint) => constraint.id);
+      this.conflicting = shown.flatMap((constraint) => constraint.id ?? []);
       this.setMessage(
         shown.length > 0
           ? `That conflicts with ${shown.map((constraint) => this.describe(constraint)).join(" and ")}`
@@ -914,13 +1169,19 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.redoStack = [];
     }
 
+    /**
+     * @param {Sketch[]} from
+     * @param {Sketch[]} to
+     * @param {"undo" | "redo"} word
+     */
     step(from, to, word) {
-      if (from.length === 0) {
+      const back = from.pop();
+      if (!back) {
         this.setMessage(`Nothing to ${word}`);
         return;
       }
       to.push(copy(this.sketch));
-      this.sketch = from.pop();
+      this.sketch = back;
       this.selection = [];
       this.selectedConstraint = null;
       this.conflicting = [];
@@ -951,12 +1212,22 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return this.queue;
     }
 
+    /** Whether the document holds this sketch as it is now. */
+    isSynced() {
+      return this.synced !== null && this.model.sameSketch(this.sketch, this.synced);
+    }
+
+    /** The id of the document's sketch being redrawn. Throws for a new sketch. */
+    editingId() {
+      return (this.editing ?? fail("This sketch is not in the document yet")).id;
+    }
+
     async pushChanges() {
-      while (this.active && this.liveSync && !this.model.sameSketch(this.sketch, this.synced)) {
+      while (this.active && this.liveSync && !this.isSynced()) {
         const sent = copy(this.sketch);
         try {
           // biome-ignore lint/performance/noAwaitInLoops: one update at a time, in order, by design
-          await this.host.updateSketch(this.editing.id, sent);
+          await this.host.updateSketch(this.editingId(), sent);
           this.synced = sent;
         } catch (error) {
           if (!(await this.recover(error))) {
@@ -969,18 +1240,21 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     /// The engine refused an update. A stale revision means something else
     /// edited the document: if that left this sketch alone, send again, and if
     /// not, take theirs and drop the change that lost.
+    /** @param {unknown} error */
     async recover(error) {
-      if (!STALE.test(error.message)) {
-        this.setMessage(`Could not save: ${error.message}`);
+      const message = messageOf(error);
+      if (!STALE.test(message)) {
+        this.setMessage(`Could not save: ${message}`);
         return false;
       }
-      const remote = await this.host.fetchSketch(this.editing.id);
+      const remote = await this.host.fetchSketch(this.editingId());
       if (!remote) {
         this.setMessage("This sketch was removed from the document");
         this.liveSync = false;
         return false;
       }
       if (
+        this.synced &&
         this.model.sameSketch(
           this.model.withConstraintIds(remote),
           this.model.withConstraintIds(this.synced),
@@ -994,6 +1268,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Replaces the sketch with the document's, when someone else changed it.
+    /** @param {Sketch} remote */
     adopt(remote) {
       this.sketch = this.model.withConstraintIds(remote);
       this.synced = copy(remote);
@@ -1016,8 +1291,8 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return;
       }
       await this.queue;
-      const remote = await this.host.fetchSketch(this.editing.id);
-      if (!(this.active && remote && this.model.sameSketch(this.sketch, this.synced))) {
+      const remote = await this.host.fetchSketch(this.editingId());
+      if (!(this.active && remote && this.synced && this.isSynced())) {
         return;
       }
       if (
@@ -1034,16 +1309,18 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// Which entities are fully constrained, for the colouring. Skipped while
     /// dragging: it costs a solve per point and the colours settle on release.
+    /** @param {boolean} dragging */
     refreshStates(dragging) {
-      if (dragging) {
+      if (dragging || !this.gcs) {
         return;
       }
       ({ states: this.states, dof: this.dof } = this.solver.entityStates(this.gcs, this.sketch));
     }
 
     // --- Tools -------------------------------------------------------------------
+    /** @param {string | undefined} name */
     setTool(name) {
-      if (!TOOL_KEYS_INVERSE.includes(name)) {
+      if (name === undefined || !TOOL_KEYS_INVERSE.includes(name)) {
         return;
       }
       this.tool = name;
@@ -1061,15 +1338,17 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     /// axes a point can be put on. An axis that crosses the plane, or runs
     /// beside it, gives nothing to snap to, so Z on an XY sketch adds nothing
     /// that the origin does not already give.
+    /** @returns {SketchAxis[]} */
     shownAxes() {
+      const plane = this.planeNow();
       const along = {
-        axis_u: this.plane.xDir.clone().normalize(),
-        axis_v: this.plane.yDir.clone().normalize(),
+        axis_u: plane.xDir.clone().normalize(),
+        axis_v: plane.yDir.clone().normalize(),
       };
       return this.host.visibleAxes().flatMap((world) => {
-        const offAxis = this.plane.origin
+        const offAxis = plane.origin
           .clone()
-          .addScaledVector(world.direction, -this.plane.origin.dot(world.direction));
+          .addScaledVector(world.direction, -plane.origin.dot(world.direction));
         if (offAxis.length() > 1e-6) {
           return [];
         }
@@ -1081,10 +1360,12 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// Where a click means: a point if one is near, else a spot on a curve or
     /// a shown axis, else the raw position.
+    /** @param {Uv} uv */
     target(uv) {
       return this.model.snap(this.sketch, uv, this.radius(SNAP_PIXELS, uv), this.shownAxes());
     }
 
+    /** @param {MouseEvent} event */
     place(event) {
       const raw = this.pointerUv(event);
       if (!raw) {
@@ -1101,8 +1382,9 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return;
       }
       this.pending.push(point);
-      if (this.pending.length < 1 + PLACING[this.tool].length) {
-        this.setMessage(PLACING[this.tool][this.pending.length - 1]);
+      const steps = PLACING[this.tool] ?? [];
+      if (this.pending.length < 1 + steps.length) {
+        this.setMessage(steps[this.pending.length - 1] ?? "");
         this.render();
         return;
       }
@@ -1110,11 +1392,16 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Drawing a line nearly level or upright makes it exactly so.
+    /**
+     * @param {Placed} point
+     * @returns {Placed}
+     */
     aligned(point) {
-      if (!(this.tool === "line" && this.pending.length > 0 && !point.reference && !point.curve)) {
+      const [first] = this.pending;
+      if (!(this.tool === "line" && first && !point.reference && !point.curve)) {
         return point;
       }
-      const from = this.pending[0].uv;
+      const from = first.uv;
       const direction = this.model.alignment(from, point.uv, ALIGN_DEGREES);
       if (direction === "horizontal") {
         return { uv: [point.uv[0], from[1]], reference: null, curve: null, align: direction };
@@ -1127,41 +1414,63 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// The arc may run the other way round, so join each end to whichever of
     /// its own ends is nearer.
+    /**
+     * @param {Placed[]} points
+     * @param {Added} added
+     */
     arcJoins(points, added) {
-      const ends = ["p0", "p1"].map((name) =>
-        this.solver.pointOf(added.sketch, `${added.id}.${name}`),
-      );
+      const start = this.solver.pointOf(added.sketch, `${added.id}.p0`);
+      const end = this.solver.pointOf(added.sketch, `${added.id}.p1`);
       return points.slice(0, 2).map((point) => {
         const nearer =
-          Math.hypot(ends[0][0] - point.uv[0], ends[0][1] - point.uv[1]) <=
-          Math.hypot(ends[1][0] - point.uv[0], ends[1][1] - point.uv[1])
+          Math.hypot(start[0] - point.uv[0], start[1] - point.uv[1]) <=
+          Math.hypot(end[0] - point.uv[0], end[1] - point.uv[1])
             ? "p0"
             : "p1";
-        return [point, `${added.id}.${nearer}`];
+        return joinOf(point, `${added.id}.${nearer}`);
       });
     }
 
     /// The shape of a button tool, as DRAWN gives one.
+    /**
+     * @param {Placed[]} points
+     * @returns {Made}
+     */
     buttonShape(points) {
       const added = this.buildShape(points, this.sketch, false);
       if (!added) {
         return { next: null, added, joins: [] };
       }
       let next = added.sketch;
-      if (this.tool === "center-rectangle" && points[0].reference) {
-        next = this.model.centreOn(next, points[0].reference, added.diagonals);
+      const centre = points[0]?.reference;
+      if (this.tool === "center-rectangle" && centre) {
+        next = this.model.centreOn(next, centre, added.diagonals ?? []);
       }
       // The circle has no point of its own where it was clicked, so a clicked sketch point goes on the circle.
-      if (this.tool === "circle-3") {
-        for (const point of points.filter((item) => item.reference)) {
-          next = this.model.withConstraint(next, {
+      if (this.tool === "circle-3" && added.id) {
+        next = this.pointsOn(next, points, added.id);
+      }
+      return { next, added, joins: this.buttonJoins(points, added) };
+    }
+
+    /**
+     * Puts each clicked sketch point of `points` on the curve `curve`.
+     * @param {Sketch} next
+     * @param {Placed[]} points
+     * @param {string} curve
+     */
+    pointsOn(next, points, curve) {
+      let joined = next;
+      for (const point of points) {
+        if (point.reference) {
+          joined = this.model.withConstraint(joined, {
             kind: "point_on",
             a: point.reference,
-            b: added.id,
+            b: curve,
           });
         }
       }
-      return { next, added, joins: this.buttonJoins(points, added) };
+      return joined;
     }
 
     finishShape() {
@@ -1173,11 +1482,11 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         this.render();
         return;
       }
-      const closedLoop =
-        this.tool === "line" && points[1].reference && points[1].reference === this.chainStart;
+      const end = points[1]?.reference;
+      const closedLoop = this.tool === "line" && end && end === this.chainStart;
       const accepted = this.change(made.next);
-      if (accepted && this.tool === "line" && !closedLoop) {
-        this.continueChain(points[0], made.added);
+      if (accepted && this.tool === "line" && !closedLoop && made.added) {
+        this.continueChain(nth(points, 0), made.added);
       } else {
         // A refused shape keeps the chain it was part of; a finished one ends it.
         this.chainStart = accepted ? null : this.chainStart;
@@ -1188,10 +1497,14 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// The current tool's shape from `points`, joined to what each click
     /// snapped to: {next, added}. Null when it has no size.
+    /**
+     * @param {Placed[]} points
+     * @returns {{ next: Sketch, added: Added | null } | null}
+     */
     joinedShape(points) {
       const made = BUTTON_TOOLS.includes(this.tool)
         ? this.buttonShape(points)
-        : this.drawn[this.tool](points);
+        : (this.drawn[this.tool] ?? fail(`'${this.tool}' draws no shape`))(points);
       if (!made.next) {
         return null;
       }
@@ -1203,6 +1516,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// A line just drawn: the next one starts at its end.
+    /**
+     * @param {Placed} first
+     * @param {Added} added
+     */
     continueChain(first, added) {
       if (!this.chainStart) {
         this.chainStart = first.reference || `${added.id}.p0`;
@@ -1210,11 +1527,16 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.pending = [
         { uv: this.solver.pointOf(this.sketch, `${added.id}.p1`), reference: `${added.id}.p1` },
       ];
-      this.setMessage(PLACING.line[0]);
+      this.setMessage(LINE_END);
     }
 
+    /**
+     * @param {Placed[]} points
+     * @param {Added} added
+     */
     buttonJoins(points, added) {
-      return Object.hasOwn(BUTTON_JOINS, this.tool) ? BUTTON_JOINS[this.tool](points, added) : [];
+      const joins = Object.hasOwn(BUTTON_JOINS, this.tool) ? BUTTON_JOINS[this.tool] : undefined;
+      return joins ? joins(points, added) : [];
     }
 
     endChain() {
@@ -1225,6 +1547,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     // --- Selecting and dragging -----------------------------------------------------
+    /**
+     * @param {string} reference
+     * @param {boolean} additive
+     */
     toggleSelected(reference, additive) {
       if (this.selection.includes(reference)) {
         this.selection = this.selection.filter((item) => item !== reference);
@@ -1233,6 +1559,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
     }
 
+    /** @param {Hit | null | undefined} hit */
     dimensionClick(hit) {
       if (!hit) {
         return;
@@ -1256,16 +1583,22 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     /// A new dimension's box is open on one pick, say a line's length. Clicking
     /// another shape or point then measures between the two instead: two lines
     /// give the gap between them, two points the distance, a line and a circle nothing.
+    /** @param {MouseEvent} event */
     addSecondPick(event) {
-      const isNew = this.dimension.index === null || this.dimension.index === undefined;
-      if (this.tool !== "dimension" || !isNew || !this.dimension.selection) {
+      const selection = this.dimension?.selection;
+      if (
+        this.tool !== "dimension" ||
+        !this.dimension ||
+        !this.isNewDimension(this.dimension) ||
+        !selection
+      ) {
         return;
       }
       const under = this.selectionUnder(event);
-      if (!under?.hit || this.dimension.selection.includes(under.hit.reference)) {
+      if (!under?.hit || selection.includes(under.hit.reference)) {
         return;
       }
-      const picks = [...this.dimension.selection, under.hit.reference];
+      const picks = [...selection, under.hit.reference];
       const suggestion = this.model.suggestDimension(this.sketch, picks);
       if (!suggestion) {
         this.setMessage("Those two cannot be dimensioned together");
@@ -1281,14 +1614,16 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.render();
     }
 
+    /** @param {MouseEvent} event */
     selectionUnder(event) {
       const uv = this.pointerUv(event);
       return uv ? { uv, hit: this.model.hit(this.sketch, uv, this.radius(SNAP_PIXELS, uv)) } : null;
     }
 
+    /** @param {string | undefined} kind */
     applyConstraint(kind) {
       try {
-        const constraints = this.model.constraintsFor(this.sketch, kind, this.selection);
+        const constraints = this.model.constraintsFor(this.sketch, kind ?? "", this.selection);
         if (
           this.change(
             constraints.reduce(
@@ -1300,7 +1635,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           this.selection = [];
         }
       } catch (error) {
-        this.setMessage(error.message);
+        this.setMessage(messageOf(error));
       }
       this.render();
     }
@@ -1330,11 +1665,14 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       const ids = [
         ...new Set(this.selection.map((reference) => this.model.entityIdOf(reference))),
       ].filter((id) => this.sketch.entities.some((entity) => entity.id === id));
-      const last = this.selection.length > 0 ? this.model.entityIdOf(this.selection.at(-1)) : null;
+      const lastPick = this.selection.at(-1);
+      const last = lastPick === undefined ? null : this.model.entityIdOf(lastPick);
       const across = this.sketch.entities.find(
         (entity) => entity.id === last && entity.kind === "line",
       );
-      return across && ids.length > 1 ? { ids: ids.filter((id) => id !== last), line: last } : null;
+      return across && last !== null && ids.length > 1
+        ? { ids: ids.filter((id) => id !== last), line: last }
+        : null;
     }
 
     /// Copies the selected shapes across the selected line, tied to the originals
@@ -1359,7 +1697,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           );
         }
       } catch (error) {
-        this.setMessage(error.message);
+        this.setMessage(messageOf(error));
       }
       this.render();
     }
@@ -1386,6 +1724,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Opens the radius box for rounding the corner at `reference`.
+    /** @param {string} reference */
     startFillet(reference) {
       const suggested = this.model.suggestFilletRadius(this.sketch, reference);
       if (suggested === null) {
@@ -1403,20 +1742,27 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// A click with Trim, Extend or Offset. Trim and Extend edit at once; Offset
     /// opens the distance box and waits for the side and the number.
+    /** @param {{ uv: Uv, hit: Hit | null } | null} under */
     cutClick(under) {
       // The nearest curve, not what is under a point: the origin or a corner is no use here.
-      const curve =
-        under && this.model.snapToCurve(this.sketch, under.uv, this.radius(SNAP_PIXELS, under.uv));
+      const curve = under
+        ? this.model.snapToCurve(this.sketch, under.uv, this.radius(SNAP_PIXELS, under.uv))
+        : null;
       const id = curve?.entity;
-      if (!id) {
+      if (!(under && id)) {
         this.setMessage("Click a line, arc or circle");
         return;
       }
+      const { uv } = under;
       this.attempt(() =>
-        this.tool === "offset" ? this.startOffset(id, under.uv) : this.trimOrExtend(id, under.uv),
+        this.tool === "offset" ? this.startOffset(id, uv) : this.trimOrExtend(id, uv),
       );
     }
 
+    /**
+     * @param {string} id
+     * @param {Uv} uv
+     */
     startOffset(id, uv) {
       const side = root.SketchTools.sideOf(this.sketch, id, uv) || 1;
       this.openDimension({
@@ -1429,6 +1775,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.updateOffsetPreview();
     }
 
+    /**
+     * @param {string} id
+     * @param {Uv} uv
+     */
     trimOrExtend(id, uv) {
       const edit =
         this.tool === "trim"
@@ -1442,14 +1792,18 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// The pointer moved with the offset box open: the side it is on, and the
     /// distance to the shape until a number has been typed.
+    /** @param {Uv} uv */
     moveOffset(uv) {
-      const open = this.dimension.offset;
+      const open = this.dimension?.offset;
+      if (!open) {
+        return;
+      }
       const entity = this.sketch.entities.find((item) => item.id === open.id);
       const side = root.SketchTools.sideOf(this.sketch, open.id, uv);
       if (side) {
         open.side = side;
       }
-      if (!open.edited) {
+      if (!open.edited && entity) {
         this.ui.dimension.value = String(
           Math.max(0.1, Math.round(this.model.distanceToEntity(entity, uv) * 10) / 10),
         );
@@ -1465,11 +1819,11 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (open && value > 0) {
         try {
           const made = root.SketchTools.offsetChain(this.sketch, open.id, open.side * value);
-          this.offsetPreview = made.ids.map((id) =>
-            this.polyline(made.sketch.entities.find((entity) => entity.id === id)),
-          );
+          this.offsetPreview = made.sketch.entities
+            .filter((entity) => made.ids.includes(entity.id))
+            .map((entity) => this.polyline(entity));
         } catch (error) {
-          this.setMessage(error.message);
+          this.setMessage(messageOf(error));
         }
       }
       this.render();
@@ -1477,6 +1831,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// Asks the engine to project what the pointer is over into this sketch,
     /// and adds it as a locked reference.
+    /** @param {ProjectPick} pick */
     async projectPick(pick) {
       if (this.projecting) {
         return;
@@ -1484,7 +1839,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.projecting = true;
       this.setMessage("Projecting...");
       try {
-        const found = await this.host.projectReference(this.plane, pick.ref);
+        const found = await this.host.projectReference(this.planeNow(), pick.ref);
         const added = this.model.addReference(this.sketch, found.source, found.entity);
         if (!added) {
           this.setMessage("That edge is already projected here");
@@ -1495,7 +1850,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           );
         }
       } catch (error) {
-        this.setMessage(`Cannot project that: ${error.message}`);
+        this.setMessage(`Cannot project that: ${messageOf(error)}`);
       } finally {
         this.projecting = false;
         this.render();
@@ -1503,16 +1858,19 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     // --- Pointer and key events, called by the viewer ----------------------------------
+    /** @param {MouseEvent} event */
     pointerMove(event) {
       const uv = this.pointerUv(event);
       if (!uv) {
         return;
       }
       this.startDragPastSlop(event);
-      if (this.press?.dragging) {
-        const delta = [uv[0] - this.press.uv[0], uv[1] - this.press.uv[1]];
-        if (this.change(this.sketch, { drag: { ref: this.press.hit.reference, delta } })) {
-          this.press.uv = uv;
+      const { press } = this;
+      if (press?.dragging && press.hit) {
+        /** @type {Uv} */
+        const delta = [uv[0] - press.uv[0], uv[1] - press.uv[1]];
+        if (this.change(this.sketch, { drag: { ref: press.hit.reference, delta } })) {
+          press.uv = uv;
         }
         return;
       }
@@ -1526,6 +1884,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// A press on a point or a shape becomes a drag once it has moved a few pixels.
+    /** @param {MouseEvent} event */
     startDragPastSlop(event) {
       if (!this.press || this.press.dragging || !this.press.hit) {
         return;
@@ -1545,7 +1904,13 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// What the pointer at `uv` is over and would snap to.
+    /**
+     * @param {MouseEvent} event
+     * @param {Uv} uv
+     * @returns {Hover}
+     */
     hoverAt(event, uv) {
+      /** @type {Placed} */
       const snapped = DRAWING.includes(this.tool) ? this.target(uv) : { uv };
       const free = !(snapped.reference || snapped.curve);
       return {
@@ -1557,19 +1922,30 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Where the pointer draws to: a free point on a line in progress keeps it level or upright.
+    /**
+     * @param {Uv} uv
+     * @param {Placed} snapped
+     * @param {boolean} free
+     */
     hoverUv(uv, snapped, free) {
       return this.tool === "line" && this.pending.length > 0 && free
         ? this.alignedPreview(uv, snapped.uv)
         : snapped.uv;
     }
 
+    /** @param {Uv} uv */
     hitAt(uv) {
       return this.model.hit(this.sketch, uv, this.radius(SNAP_PIXELS, uv));
     }
 
     /// The pointer for a line in progress, made level or upright when nearly so.
+    /**
+     * @param {Uv} uv
+     * @param {Uv} fallback
+     * @returns {Uv}
+     */
     alignedPreview(uv, fallback) {
-      const from = this.pending[0].uv;
+      const from = nth(this.pending, 0).uv;
       const direction = this.model.alignment(from, uv, ALIGN_DEGREES);
       if (direction === "horizontal") {
         return [uv[0], from[1]];
@@ -1580,6 +1956,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return fallback;
     }
 
+    /** @param {Hover} over */
     cursorFor(over) {
       if (this.tool === "project") {
         return over.project ? "pointer" : "crosshair";
@@ -1587,16 +1964,18 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return over.hit && this.tool === "select" ? "move" : "crosshair";
     }
 
+    /** @param {MouseEvent} event */
     pointerDown(event) {
       if (event.button !== 0) {
         return;
       }
+      const press = Object.hasOwn(this.presses, this.tool) ? this.presses[this.tool] : undefined;
       if (this.dimension?.offset) {
         this.acceptDimension();
       } else if (this.dimension) {
         this.addSecondPick(event);
-      } else if (Object.hasOwn(this.presses, this.tool)) {
-        this.presses[this.tool](event);
+      } else if (press) {
+        press(event);
       } else {
         this.place(event);
       }
@@ -1625,7 +2004,8 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       this.host.setCameraEnabled(true);
       this.refreshStates(false);
       // A drag the solver refused throughout is not a step to undo.
-      if (this.undoStack.length > 0 && this.model.sameSketch(this.undoStack.at(-1), this.sketch)) {
+      const before = this.undoStack.at(-1);
+      if (before && this.model.sameSketch(before, this.sketch)) {
         this.undoStack.pop();
       }
       this.render();
@@ -1639,6 +2019,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// True when the sketcher used the key.
+    /** @param {KeyboardEvent} event */
     keyDown(event) {
       // The polygon's side count is a number box: its keys are typing.
       if (this.ui.sides && event.target === this.ui.sides) {
@@ -1653,19 +2034,29 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         : this.plainKey(event, key);
     }
 
+    /**
+     * @param {KeyboardEvent} event
+     * @param {string} key
+     */
     plainKey(event, key) {
-      if (Object.hasOwn(this.keys, key)) {
-        this.keys[key](event);
+      const action = Object.hasOwn(this.keys, key) ? this.keys[key] : undefined;
+      if (action) {
+        action(event);
         return true;
       }
-      if (TOOL_KEYS[key]) {
-        this.setTool(TOOL_KEYS[key]);
+      const tool = Object.hasOwn(TOOL_KEYS, key) ? TOOL_KEYS[key] : undefined;
+      if (tool) {
+        this.setTool(tool);
         return true;
       }
       return false;
     }
 
     /// Cmd+Z undoes, Cmd+Shift+Z and Cmd+Y redo. Other command keys are not ours.
+    /**
+     * @param {KeyboardEvent} event
+     * @param {string} key
+     */
     commandKey(event, key) {
       if (key !== "z" && key !== "y") {
         return false;
@@ -1696,6 +2087,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// A key in the dimension box. H, V and A re-measure two points.
+    /** @param {KeyboardEvent} event */
     dimensionKey(event) {
       const orientation = ORIENTATIONS[event.key.toLowerCase()];
       if (event.key === "Enter") {
@@ -1711,22 +2103,24 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return true;
     }
 
+    /** @param {OpenDimension} open */
     isNewDimension(open) {
       return open.index === null || open.index === undefined;
     }
 
+    /** @param {string} orientation */
     reorient(orientation) {
-      const suggestion = this.model.suggestDimension(
-        this.sketch,
-        this.dimension.selection,
-        orientation,
-      );
+      const selection = this.dimension?.selection;
+      if (!selection) {
+        return;
+      }
+      const suggestion = this.model.suggestDimension(this.sketch, selection, orientation);
       if (suggestion) {
         this.openDimension({
           constraint: suggestion.constraint,
           anchor: suggestion.anchor,
           index: null,
-          selection: this.dimension.selection,
+          selection,
         });
       }
     }
@@ -1742,7 +2136,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         this.renderConstructionButton();
       }
       this.ui.status.textContent =
-        this.message || (this.pending.length > 0 ? "" : HINTS[this.tool]);
+        this.message || (this.pending.length > 0 ? "" : (HINTS[this.tool] ?? ""));
       this.ui.state.textContent = this.freedom();
     }
 
@@ -1756,9 +2150,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     /// Whether the constraint button `kind` can apply to the selection.
+    /** @param {string | undefined} kind */
     usable(kind) {
       try {
-        this.model.constraintsFor(this.sketch, kind, this.selection);
+        this.model.constraintsFor(this.sketch, kind ?? "", this.selection);
         return true;
       } catch {
         return false;
@@ -1766,14 +2161,18 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     }
 
     renderConstructionButton() {
+      const button = this.ui.construction;
+      if (!button) {
+        return;
+      }
       const known = new Set(
         this.sketch.entities.filter((entity) => !entity.reference).map((entity) => entity.id),
       );
       const picked = this.selection.filter((reference) =>
         known.has(this.model.entityIdOf(reference)),
       );
-      this.ui.construction.disabled = picked.length === 0;
-      this.ui.construction.classList.toggle(
+      button.disabled = picked.length === 0;
+      button.classList.toggle(
         "active",
         picked.some((reference) =>
           this.sketch.entities.some(
@@ -1794,6 +2193,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     // --- Starting and stopping ---------------------------------------------------------------
     /// Opens the sketcher on `newPlane` ({origin, xDir, yDir, normal} as three.js
     /// vectors). Pass `feature` to redraw an existing entity sketch.
+    /**
+     * @param {SketchPlane} newPlane
+     * @param {SketchFeature | null} [feature]
+     */
     begin(newPlane, feature) {
       this.plane = newPlane;
       this.editing = feature || null;
@@ -1862,7 +2265,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (!this.liveSync) {
         this.host.commit({
           type: "add_sketch",
-          plane: this.host.planePayload(this.plane),
+          plane: this.host.planePayload(this.planeNow()),
           entities: this.sketch.entities,
           constraints: this.sketch.constraints,
         });
@@ -1870,10 +2273,10 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
       await this.sync();
       // A sync that failed leaves the document behind the sketch. Send the whole sketch instead.
-      if (!this.model.sameSketch(this.sketch, this.synced)) {
+      if (!this.isSynced()) {
         this.host.commit({
           type: "update_sketch_entities",
-          id: this.editing.id,
+          id: this.editingId(),
           entities: this.sketch.entities,
           constraints: this.sketch.constraints,
         });
@@ -1920,11 +2323,12 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           .length,
         undoDepth: this.undoStack.length,
         redoDepth: this.redoStack.length,
-        synced: this.liveSync ? this.model.sameSketch(this.sketch, this.synced) : null,
+        synced: this.liveSync ? this.isSynced() : null,
       };
     }
 
     /// Where [u, v] is on screen, in page pixels, for tests to click.
+    /** @param {Uv} uv */
     screenPointOfUv(uv) {
       this.camera.updateMatrixWorld();
       const projected = this.toWorld(uv).project(this.camera);
@@ -1937,22 +2341,23 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
   }
 
   /// The sketcher as the viewer sees it: the calls it makes, and whether a sketch is open.
+  /** @param {SketchHost} host */
   function createSketcher(host) {
     const sketcher = new Sketcher(host);
     return {
-      begin: (plane, feature) => sketcher.begin(plane, feature),
+      begin: sketcher.begin.bind(sketcher),
       end: () => sketcher.end(),
       frame: () => sketcher.frame(),
-      pointerMove: (event) => sketcher.pointerMove(event),
-      pointerDown: (event) => sketcher.pointerDown(event),
+      pointerMove: sketcher.pointerMove.bind(sketcher),
+      pointerDown: sketcher.pointerDown.bind(sketcher),
       pointerUp: () => sketcher.pointerUp(),
       doubleClick: () => sketcher.doubleClick(),
-      keyDown: (event) => sketcher.keyDown(event),
+      keyDown: sketcher.keyDown.bind(sketcher),
       remoteChanged: () => sketcher.remoteChanged(),
       cancel: () => sketcher.cancel(),
       sync: () => sketcher.sync(),
       snapshot: () => sketcher.snapshot(),
-      screenPointOfUv: (uv) => sketcher.screenPointOfUv(uv),
+      screenPointOfUv: sketcher.screenPointOfUv.bind(sketcher),
       get active() {
         return sketcher.active;
       },

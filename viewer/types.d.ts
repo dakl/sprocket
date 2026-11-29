@@ -150,3 +150,40 @@ interface OpSchema {
   properties?: Record<string, OpSchema>;
   description?: string;
 }
+
+/** An arc's shape, before it is an entity of a sketch. */
+interface ArcShape {
+  c: Uv;
+  r: number;
+  a0: number;
+  a1: number;
+}
+
+/** A reflection across a mirror line, and that line's doubled angle. */
+interface Mirror {
+  reflect(point: Uv): Uv;
+  angle: number;
+}
+
+/** A world axis that lies in the sketch plane: "axis_u" or "axis_v", and its name. */
+interface SketchAxis {
+  ref: string;
+  name: string;
+}
+
+/** Where a pointer snaps: a point it lands on, or a curve or axis it lies on. */
+interface Snapped {
+  uv: Uv;
+  reference: string | null;
+  curve: string | null;
+  label?: string;
+}
+
+/** What is under the pointer. */
+type Hit = { kind: "point"; reference: string } | { kind: "entity"; reference: string; gap: number };
+
+/** A dimension a selection suggests, and where its label goes. */
+interface Dimension {
+  constraint: Constraint;
+  anchor: Uv;
+}
