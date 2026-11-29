@@ -29,7 +29,7 @@ const near = (actual, expected) =>
 
 test("ids count on from the highest in use and are never reused after a delete", () => {
   let { sketch } = model.addLine(model.emptySketch(), [0, 0], [1, 0]);
-  sketch = model.addLine(sketch, [1, 0], [1, 1]).sketch;
+  ({ sketch } = model.addLine(sketch, [1, 0], [1, 1]));
   assert.deepEqual(
     sketch.entities.map((entity) => entity.id),
     ["e1", "e2"],
@@ -93,8 +93,8 @@ test("snapTarget finds the nearest point in range and can skip one", () => {
 
 test("hit prefers a point to the entity it sits on, and finds circles and arcs by their curve", () => {
   let { sketch } = model.addLine(model.emptySketch(), [0, 0], [10, 0]);
-  sketch = model.addCircle(sketch, [20, 0], 5).sketch;
-  sketch = model.addArc(sketch, [-1, 0], [1, 0], [0, 1]).sketch; // e3
+  ({ sketch } = model.addCircle(sketch, [20, 0], 5));
+  ({ sketch } = model.addArc(sketch, [-1, 0], [1, 0], [0, 1])); // e3
   assert.deepEqual(model.hit(sketch, [0.1, 0.1], 0.5), { kind: "point", reference: "e1.p0" });
   assert.deepEqual(model.hit(sketch, [5, 0.2], 0.5), {
     kind: "entity",
@@ -129,8 +129,8 @@ test("alignment snaps near-level and near-upright lines only", () => {
 
 test("constraintFor builds each constraint from the right selection and says what is wrong otherwise", () => {
   let { sketch } = model.addLine(model.emptySketch(), [0, 0], [10, 0]);
-  sketch = model.addLine(sketch, [0, 5], [10, 6]).sketch;
-  sketch = model.addCircle(sketch, [30, 0], 4).sketch;
+  ({ sketch } = model.addLine(sketch, [0, 5], [10, 6]));
+  ({ sketch } = model.addCircle(sketch, [30, 0], 4));
   assert.deepEqual(model.constraintFor(sketch, "horizontal", ["e1"]), {
     kind: "horizontal",
     e: "e1",
@@ -159,8 +159,8 @@ test("constraintFor builds each constraint from the right selection and says wha
 
 test("a suggested dimension carries the measured value, so accepting it moves nothing", () => {
   let { sketch } = model.addLine(model.emptySketch(), [0, 0], [3, 4]);
-  sketch = model.addLine(sketch, [0, 0], [-4, 3]).sketch;
-  sketch = model.addCircle(sketch, [20, 0], 4).sketch;
+  ({ sketch } = model.addLine(sketch, [0, 0], [-4, 3]));
+  ({ sketch } = model.addCircle(sketch, [20, 0], 4));
   near(model.suggestDimension(sketch, ["e1"]).constraint.value, 5);
   near(model.suggestDimension(sketch, ["e3"]).constraint.value, 8);
   assert.equal(model.suggestDimension(sketch, ["e3"]).constraint.kind, "diameter");
@@ -190,7 +190,7 @@ test("a suggested dimension carries the measured value, so accepting it moves no
 
 test("the angle between two lines is measured the way the solver measures it", () => {
   let { sketch } = model.addLine(model.emptySketch(), [0, 0], [10, 0]);
-  sketch = model.addLine(sketch, [0, 0], [0, 10]).sketch;
+  ({ sketch } = model.addLine(sketch, [0, 0], [0, 10]));
   near(model.suggestDimension(sketch, ["e1", "e2"]).constraint.value, 90);
   near(model.suggestDimension(sketch, ["e2", "e1"]).constraint.value, -90);
 });
@@ -232,7 +232,7 @@ test("toFeature copies, so later edits to the sketch do not reach the feature", 
 
 test("snap prefers a point, then a spot on a curve, then the raw position", () => {
   let { sketch } = model.addLine(model.emptySketch(), [10, 0], [30, 0]);
-  sketch = model.addCircle(sketch, [20, 20], 5).sketch; // e2
+  ({ sketch } = model.addCircle(sketch, [20, 20], 5)); // e2
   const radius = 0.5;
   assert.deepEqual(model.snap(sketch, [10.2, 0.1], radius), {
     uv: [10, 0],
@@ -272,7 +272,7 @@ test("a curve snap stops at the end of an arc instead of reaching the missing ha
 
 test("joining a click to what it snapped to adds coincident for a point and point_on for a curve", () => {
   let { sketch } = model.addLine(model.emptySketch(), [10, 0], [30, 0]);
-  sketch = model.addCircle(sketch, [20, 20], 5).sketch;
+  ({ sketch } = model.addCircle(sketch, [20, 20], 5));
   const joined = model.join(sketch, { reference: "origin", curve: null }, "e2.c");
   assert.deepEqual(joined.constraints, [{ kind: "coincident", a: "origin", b: "e2.c", id: "c1" }]);
   const onCurve = model.join(sketch, { reference: null, curve: "e1" }, "e2.c");
@@ -282,7 +282,7 @@ test("joining a click to what it snapped to adds coincident for a point and poin
 
 test("point_on takes a point and a curve in either order, and the origin takes a coincident or a dimension but not a fix", () => {
   let { sketch } = model.addLine(model.emptySketch(), [10, 0], [30, 0]);
-  sketch = model.addCircle(sketch, [20, 20], 5).sketch;
+  ({ sketch } = model.addCircle(sketch, [20, 20], 5));
   assert.deepEqual(model.constraintFor(sketch, "point_on", ["e2.c", "e1"]), {
     kind: "point_on",
     a: "e2.c",
@@ -314,7 +314,7 @@ test("point_on takes a point and a curve in either order, and the origin takes a
 
 test("deleting an entity leaves a constraint on the origin that names no deleted entity alone", () => {
   let { sketch } = model.addLine(model.emptySketch(), [10, 0], [30, 0]);
-  sketch = model.addCircle(sketch, [20, 20], 5).sketch;
+  ({ sketch } = model.addCircle(sketch, [20, 20], 5));
   sketch = model.withConstraint(sketch, { kind: "coincident", a: "origin", b: "e2.c" });
   assert.equal(model.deleteEntities(sketch, ["e1"]).constraints.length, 1);
   assert.equal(model.deleteEntities(sketch, ["e2"]).constraints.length, 0);
@@ -538,8 +538,8 @@ test("construction flips on the entities picked, and a projected reference is le
 
 test("a corner of two lines is rounded with an arc that touches both and has the radius asked for", () => {
   // A square corner at the origin: one line up the v axis, one along the u axis.
-  let sketch = model.addLine(model.emptySketch(), [0, 30], [0, 0]).sketch;
-  sketch = model.addLine(sketch, [0, 0], [40, 0]).sketch;
+  let { sketch } = model.addLine(model.emptySketch(), [0, 30], [0, 0]);
+  ({ sketch } = model.addLine(sketch, [0, 0], [40, 0]));
   sketch = model.connect(sketch, "e1.p1", "e2.p0");
   const rounded = model.addFillet(sketch, "e1.p1", 5);
   const solved = solve(gcs, rounded.sketch);
@@ -571,8 +571,8 @@ test("rounding works for a corner at any angle, and the arc ends where the tange
   // 60 degrees between the lines. The tangent length is radius / tan(30 degrees).
   const apex = [10, 10];
   const second = [10 + 50 * Math.cos(Math.PI / 3), 10 + 50 * Math.sin(Math.PI / 3)];
-  let sketch = model.addLine(model.emptySketch(), apex, [60, 10]).sketch;
-  sketch = model.addLine(sketch, apex, second).sketch;
+  let { sketch } = model.addLine(model.emptySketch(), apex, [60, 10]);
+  ({ sketch } = model.addLine(sketch, apex, second));
   sketch = model.connect(sketch, "e1.p0", "e2.p0");
   const rounded = model.addFillet(sketch, "e1.p0", 4);
   const reach = 4 / Math.tan(Math.PI / 6);
@@ -587,8 +587,8 @@ test("rounding works for a corner at any angle, and the arc ends where the tange
 });
 
 test("a corner that cannot be rounded says why", () => {
-  let sketch = model.addLine(model.emptySketch(), [0, 3], [0, 0]).sketch;
-  sketch = model.addLine(sketch, [0, 0], [40, 0]).sketch;
+  let { sketch } = model.addLine(model.emptySketch(), [0, 3], [0, 0]);
+  ({ sketch } = model.addLine(sketch, [0, 0], [40, 0]));
   sketch = model.connect(sketch, "e1.p1", "e2.p0");
   assert.throws(() => model.addFillet(sketch, "e1.p1", 5), TOO_BIG);
   assert.throws(() => model.addFillet(sketch, "e1.p0", 1), EXACTLY_TWO_LINES);
@@ -602,8 +602,8 @@ test("a corner that cannot be rounded says why", () => {
 });
 
 test("rounding a corner that sits on the origin lets the lines come off it", () => {
-  let sketch = model.addLine(model.emptySketch(), [0, 30], [0, 0]).sketch;
-  sketch = model.addLine(sketch, [0, 0], [40, 0]).sketch;
+  let { sketch } = model.addLine(model.emptySketch(), [0, 30], [0, 0]);
+  ({ sketch } = model.addLine(sketch, [0, 0], [40, 0]));
   sketch = model.connect(sketch, "e1.p1", "origin");
   sketch = model.connect(sketch, "e2.p0", "origin");
   const rounded = model.addFillet(sketch, "e1.p1", 5);
@@ -621,10 +621,10 @@ test("rounding a corner that sits on the origin lets the lines come off it", () 
 
 /// A slanted line, a circle and an arc to the right of a vertical mirror line at u = 0.
 function mirrorFixture() {
-  let sketch = model.addLine(model.emptySketch(), [0, -20], [0, 20]).sketch; // e1: the mirror line
-  sketch = model.addLine(sketch, [5, 0], [15, 10]).sketch; // e2
-  sketch = model.addCircle(sketch, [20, -5], 3).sketch; // e3
-  sketch = model.addArc(sketch, [10, -10], [14, -14], [14, -10]).sketch; // e4, a quarter-ish arc
+  let { sketch } = model.addLine(model.emptySketch(), [0, -20], [0, 20]); // e1: the mirror line
+  ({ sketch } = model.addLine(sketch, [5, 0], [15, 10])); // e2
+  ({ sketch } = model.addCircle(sketch, [20, -5], 3)); // e3
+  ({ sketch } = model.addArc(sketch, [10, -10], [14, -14], [14, -10])); // e4, a quarter-ish arc
   return sketch;
 }
 
@@ -680,8 +680,8 @@ test("the mirrored copy follows when the original is dragged", () => {
 
 test("mirroring across a slanted line reflects across that line", () => {
   // The line v = u. Reflecting (4, 1) across it gives (1, 4).
-  let sketch = model.addLine(model.emptySketch(), [-10, -10], [10, 10]).sketch;
-  sketch = model.addLine(sketch, [4, 1], [9, 2]).sketch;
+  let { sketch } = model.addLine(model.emptySketch(), [-10, -10], [10, 10]);
+  ({ sketch } = model.addLine(sketch, [4, 1], [9, 2]));
   const done = model.mirrorEntities(sketch, ["e2"], "e1");
   const copy = done.sketch.entities.find((entity) => entity.id === "e3");
   near(copy.p0[0], 1);
@@ -777,7 +777,7 @@ test("a slot is two parallel sides and two half circles held square by construct
   // Dragging an end keeps the caps tangent and equal: the regression the tangent form failed.
   // In pointer-sized steps, as the sketcher drags: one 9 mm jump can collapse a 3 mm slot to nothing.
   let dragged = { sketch };
-  for (let step = 0; step < 10; step++) {
+  for (let step = 0; step < 10; step += 1) {
     dragged = solve(gcs, dragged.sketch, { drag: { ref: `${arcs[1]}.c`, delta: [0.5, 0.8] } });
     assert.ok(dragged.ok);
   }
@@ -849,8 +849,8 @@ test("a tangent arc can follow another arc", () => {
 });
 
 test("concentric and collinear are shorthands for coincident centres and points on a line", () => {
-  let sketch = model.addCircle(model.emptySketch(), [0, 0], 5).sketch;
-  sketch = model.addCircle(sketch, [1, 1], 8).sketch;
+  let { sketch } = model.addCircle(model.emptySketch(), [0, 0], 5);
+  ({ sketch } = model.addCircle(sketch, [1, 1], 8));
   assert.deepEqual(model.constraintsFor(sketch, "concentric", ["e1", "e2"]), [
     { kind: "coincident", a: "e1.c", b: "e2.c" },
   ]);

@@ -205,12 +205,7 @@ test("the Fillet tool rounds a corner of two lines with an arc of the radius typ
 }, info) => {
   await resetDocument(request, { features: [], rollback_index: 0 });
   await page.waitForFunction(() => globalThis.__tcad.mesh === null);
-  await page.locator("#tool-sketch").click();
-  await page.locator('#sketch-plane-panel button[data-plane="XY"]').click();
-  await page.waitForFunction(
-    () => globalThis.__tcad.sketch.active && globalThis.__tcad.sketch.tool === "line",
-  );
-  await cameraStill(page);
+  await startLineSketchOnXy(page);
   const click = async (uv) => {
     const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
     await page.mouse.click(point.x, point.y);
@@ -259,12 +254,7 @@ test("the Fillet tool says so when the radius does not fit, and changes nothing"
 }) => {
   await resetDocument(request, { features: [], rollback_index: 0 });
   await page.waitForFunction(() => globalThis.__tcad.mesh === null);
-  await page.locator("#tool-sketch").click();
-  await page.locator('#sketch-plane-panel button[data-plane="XY"]').click();
-  await page.waitForFunction(
-    () => globalThis.__tcad.sketch.active && globalThis.__tcad.sketch.tool === "line",
-  );
-  await cameraStill(page);
+  await startLineSketchOnXy(page);
   const click = async (uv) => {
     const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
     await page.mouse.click(point.x, point.y);
@@ -285,28 +275,58 @@ test("the Fillet tool says so when the radius does not fit, and changes nothing"
   await expect(page.locator("#sketch-status")).toContainText("exactly two lines");
 });
 
-test("Mirror copies the selected shape across the line picked last, and the copy follows the original", async ({
-  page,
-  request,
-}, info) => {
-  await resetDocument(request, { features: [], rollback_index: 0 });
-  await page.waitForFunction(() => globalThis.__tcad.mesh === null);
+/// Starts a sketch on XY and waits for the line tool and a still camera.
+async function startLineSketchOnXy(page) {
   await page.locator("#tool-sketch").click();
   await page.locator('#sketch-plane-panel button[data-plane="XY"]').click();
   await page.waitForFunction(
     () => globalThis.__tcad.sketch.active && globalThis.__tcad.sketch.tool === "line",
   );
   await cameraStill(page);
-  const click = async (uv, shift) => {
-    const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
-    if (shift) {
-      await page.keyboard.down("Shift");
-    }
-    await page.mouse.click(point.x, point.y);
-    if (shift) {
-      await page.keyboard.up("Shift");
-    }
-  };
+}
+
+/// Clicks the sketch point `uv`, with Shift held when `shift` is set.
+async function sketchClickShift(page, uv, shift) {
+  const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
+  if (shift) {
+    await page.keyboard.down("Shift");
+  }
+  await page.mouse.click(point.x, point.y);
+  if (shift) {
+    await page.keyboard.up("Shift");
+  }
+}
+
+/// Fixes the line through (0, 12), drags the end at (25, 10) up to (25, 16) and returns the sketch.
+async function fixLineAndDragEnd(page) {
+  await page.locator('#sketch-draw-panel [data-tool="select"]').click();
+  await page.keyboard.press("Escape");
+  await sketchClickShift(page, [0, 12], false);
+  await page.locator('#sketch-draw-panel [data-constraint="fix"]').click();
+  await expect
+    .poll(async () =>
+      (await page.evaluate(() => globalThis.__tcad.sketch)).constraints.some(
+        (constraint) => constraint.kind === "fix",
+      ),
+    )
+    .toBe(true);
+  const grab = await page.evaluate(() => globalThis.__tcad.sketchPoint([25, 10]));
+  const drop = await page.evaluate(() => globalThis.__tcad.sketchPoint([25, 16]));
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(drop.x, drop.y, { steps: 6 });
+  await page.mouse.up();
+  return page.evaluate(() => globalThis.__tcad.sketch);
+}
+
+test("Mirror copies the selected shape across the line picked last, and the copy follows the original", async ({
+  page,
+  request,
+}, info) => {
+  await resetDocument(request, { features: [], rollback_index: 0 });
+  await page.waitForFunction(() => globalThis.__tcad.mesh === null);
+  await startLineSketchOnXy(page);
+  const click = (uv, shift) => sketchClickShift(page, uv, shift);
   // The mirror line, upright at u = 0, and a slanted line to its right.
   await click([0, -20]);
   await click([0, 20]);
@@ -344,24 +364,7 @@ test("Mirror copies the selected shape across the line picked last, and the copy
   );
 
   // Hold the mirror line, then drag the original's end up: the copy's end rises with it.
-  await page.locator('#sketch-draw-panel [data-tool="select"]').click();
-  await page.keyboard.press("Escape");
-  await click([0, 12]);
-  await page.locator('#sketch-draw-panel [data-constraint="fix"]').click();
-  await expect
-    .poll(async () =>
-      (await page.evaluate(() => globalThis.__tcad.sketch)).constraints.some(
-        (constraint) => constraint.kind === "fix",
-      ),
-    )
-    .toBe(true);
-  const grab = await page.evaluate(() => globalThis.__tcad.sketchPoint([25, 10]));
-  const drop = await page.evaluate(() => globalThis.__tcad.sketchPoint([25, 16]));
-  await page.mouse.move(grab.x, grab.y);
-  await page.mouse.down();
-  await page.mouse.move(drop.x, drop.y, { steps: 6 });
-  await page.mouse.up();
-  const dragged = await page.evaluate(() => globalThis.__tcad.sketch);
+  const dragged = await fixLineAndDragEnd(page);
   const movedOriginal = dragged.entities.find((entity) => entity.id === "e2");
   const movedCopy = dragged.entities.find((entity) => entity.id === "e3");
   expect(movedOriginal.p1[1]).toBeGreaterThan(14);

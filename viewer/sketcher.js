@@ -108,13 +108,16 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     const { THREE, scene, camera, renderer, model, solver } = host;
     const group = new THREE.Group();
     scene.add(group);
-    const ui = host.ui;
+    const { ui } = host;
 
     let gcsPromise = null;
     let gcs = null;
     const ensureSolver = () => {
       if (!gcsPromise) {
-        gcsPromise = root.Planegcs.createSolver().then((made) => (gcs = made));
+        gcsPromise = root.Planegcs.createSolver().then((made) => {
+          gcs = made;
+          return made;
+        });
       }
       return gcsPromise;
     };
@@ -170,9 +173,9 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return [entity.p0, entity.p1];
       }
       const steps = entity.kind === "circle" ? 72 : 48;
-      const [start, end] = entity.kind === "circle" ? [0, TWO_PI] : [entity.a0, entity.a1];
-      return Array.from({ length: steps + 1 }, (_, step) => {
-        const angle = start + ((end - start) * step) / steps;
+      const [from, to] = entity.kind === "circle" ? [0, TWO_PI] : [entity.a0, entity.a1];
+      return Array.from({ length: steps + 1 }, (_, index) => {
+        const angle = from + ((to - from) * index) / steps;
         return [entity.c[0] + entity.r * Math.cos(angle), entity.c[1] + entity.r * Math.sin(angle)];
       });
     }
@@ -241,10 +244,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     let dots = null;
     function render() {
-      while (group.children.length > 0) {
-        const child = group.children.pop();
-        dispose(child);
-      }
+      clearGroup();
       // Construction shapes and projected references are dashed: they bound no region.
       for (const entity of sketch.entities) {
         group.add(
@@ -252,22 +252,45 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         );
       }
 
+      dots = pointDots();
+      dots.renderOrder = 1001;
+      group.add(dots);
+
+      addPreviews();
+      renderLabels();
+      renderSnap();
+      renderPanel();
+    }
+
+    function clearGroup() {
+      while (group.children.length > 0) {
+        dispose(group.children.pop());
+      }
+    }
+
+    /// The shapes the next click would make, and the outline a projection would take.
+    function addPreviews() {
+      const preview = previewShape();
+      const shapes = [...(preview ? [preview] : []), ...previewShapes(), ...(offsetPreview || [])];
+      for (const shape of shapes) {
+        group.add(line(shape, COLOURS.preview));
+      }
+      if (hover?.project) {
+        group.add(segments(hover.project.segments, COLOURS.hover));
+      }
+    }
+
+    /// Every point of the sketch as a dot, coloured by selection and hover.
+    function pointDots() {
       const references = [
         model.ORIGIN,
         ...sketch.entities.flatMap((entity) =>
           solver.POINTS[entity.kind].map((name) => `${entity.id}.${name}`),
         ),
       ];
-      const dotColours = references.map((reference) => {
-        const isHover =
-          hover?.hit && hover.hit.kind === "point" && hover.hit.reference === reference;
-        const plain = reference === model.ORIGIN ? COLOURS.origin : 0xff_ff_ff;
-        return new THREE.Color(
-          host.srgb(
-            selection.includes(reference) ? COLOURS.selected : isHover ? COLOURS.hover : plain,
-          ),
-        );
-      });
+      const dotColours = references.map(
+        (reference) => new THREE.Color(host.srgb(dotColour(reference))),
+      );
       const geometry = new THREE.BufferGeometry().setFromPoints(
         references.map((reference) => toWorld(solver.pointOf(sketch, reference))),
       );
@@ -278,7 +301,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           3,
         ),
       );
-      dots = new THREE.Points(
+      return new THREE.Points(
         geometry,
         new THREE.PointsMaterial({
           size: 7,
@@ -287,25 +310,16 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
           depthTest: false,
         }),
       );
-      dots.renderOrder = 1001;
-      group.add(dots);
+    }
 
-      const preview = previewShape();
-      if (preview) {
-        group.add(line(preview, COLOURS.preview));
+    function dotColour(reference) {
+      if (selection.includes(reference)) {
+        return COLOURS.selected;
       }
-      for (const shape of previewShapes()) {
-        group.add(line(shape, COLOURS.preview));
+      if (hover?.hit && hover.hit.kind === "point" && hover.hit.reference === reference) {
+        return COLOURS.hover;
       }
-      if (offsetPreview) {
-        offsetPreview.forEach((shape) => group.add(line(shape, COLOURS.preview)));
-      }
-      if (hover?.project) {
-        group.add(segments(hover.project.segments, COLOURS.hover));
-      }
-      renderLabels();
-      renderSnap();
-      renderPanel();
+      return reference === model.ORIGIN ? COLOURS.origin : 0xff_ff_ff;
     }
 
     // --- The snap marker -----------------------------------------------------------
@@ -332,31 +346,28 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       snapMarker.lastChild.textContent = snapName(snapped);
     }
 
-    /// The shape the next click would finish, following the pointer.
-    function previewShape() {
-      if (!(hover && pending.length > 0)) {
-        return null;
-      }
-      const from = pending[0].uv;
-      const to = hover.uv;
-      if (tool === "line") {
-        return [from, to];
-      }
-      if (tool === "rectangle") {
-        return [from, [to[0], from[1]], to, [from[0], to[1]], from];
-      }
-      if (tool === "circle") {
-        const r = Math.hypot(to[0] - from[0], to[1] - from[1]);
-        return polyline({ kind: "circle", c: from, r });
-      }
-      if (tool === "arc") {
+    /// For each drawing tool, the shape the next click would finish, from the
+    /// first point to the pointer.
+    const PREVIEWS = {
+      line: (from, to) => [from, to],
+      rectangle: (from, to) => [from, [to[0], from[1]], to, [from[0], to[1]], from],
+      circle: (from, to) =>
+        polyline({ kind: "circle", c: from, r: Math.hypot(to[0] - from[0], to[1] - from[1]) }),
+      arc: (from, to) => {
         if (pending.length === 1) {
           return [from, to];
         }
         const arc = model.arcThrough(from, pending[1].uv, to);
         return arc ? polyline({ kind: "arc", ...arc }) : [from, pending[1].uv];
+      },
+    };
+
+    /// The shape the next click would finish, following the pointer.
+    function previewShape() {
+      if (!(hover && pending.length > 0 && Object.hasOwn(PREVIEWS, tool))) {
+        return null;
       }
-      return null;
+      return PREVIEWS[tool](pending[0].uv, hover.uv);
     }
 
     /// For the shapes of several curves: every curve the next click would add.
@@ -375,42 +386,50 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     const sides = () => Number(ui.sides ? ui.sides.value : 6);
 
+    /// For each button tool, its new curves from the clicked points `uv`, on
+    /// `base`, or null when it needs more points.
+    const SHAPE_BUILDERS = {
+      "center-rectangle": (base, uv) => model.addCenterRectangle(base, uv[0], uv[1]),
+      polygon: (base, uv) => model.addPolygon(base, uv[0], uv[1], sides()),
+      slot: (base, uv) =>
+        uv.length < 3
+          ? null
+          : model.addSlot(base, uv[0], uv[1], model.slotRadius(uv[0], uv[1], uv[2])),
+      "circle-3": (base, uv) =>
+        uv.length < 3 ? null : model.addCircleThrough(base, uv[0], uv[1], uv[2]),
+      "tangent-arc": (base, uv, points, partial) => tangentArcShape(base, uv, points, partial),
+    };
+
     /// The new curves for a button tool from its clicked points, on `base`.
     /// With `partial` (a preview), a tangent arc is only its curve.
     function buildShape(points, base, partial) {
-      const uv = points.map((point) => point.uv);
-      if (tool === "center-rectangle") {
-        return model.addCenterRectangle(base, uv[0], uv[1]);
+      if (!Object.hasOwn(SHAPE_BUILDERS, tool)) {
+        return null;
       }
-      if (tool === "polygon") {
-        return model.addPolygon(base, uv[0], uv[1], sides());
+      return SHAPE_BUILDERS[tool](
+        base,
+        points.map((point) => point.uv),
+        points,
+        partial,
+      );
+    }
+
+    function tangentArcShape(base, uv, points, partial) {
+      const start = points[0].reference;
+      if (!start) {
+        return null;
       }
-      if (tool === "slot") {
-        return uv.length < 3
-          ? null
-          : model.addSlot(base, uv[0], uv[1], model.slotRadius(uv[0], uv[1], uv[2]));
+      const direction = model.exitDirection(sketch, start);
+      const made = direction && model.tangentArcThrough(uv[0], direction, uv[1]);
+      if (!made) {
+        return null;
       }
-      if (tool === "circle-3") {
-        return uv.length < 3 ? null : model.addCircleThrough(base, uv[0], uv[1], uv[2]);
+      if (partial) {
+        return {
+          sketch: { entities: [{ id: "preview", kind: "arc", ...made.arc }], constraints: [] },
+        };
       }
-      if (tool === "tangent-arc") {
-        const start = points[0].reference;
-        if (!start) {
-          return null;
-        }
-        const direction = model.exitDirection(sketch, start);
-        const made = direction && model.tangentArcThrough(uv[0], direction, uv[1]);
-        if (!made) {
-          return null;
-        }
-        if (partial) {
-          return {
-            sketch: { entities: [{ id: "preview", kind: "arc", ...made.arc }], constraints: [] },
-          };
-        }
-        return model.addTangentArc(base, start, uv[1]);
-      }
-      return null;
+      return model.addTangentArc(base, start, uv[1]);
     }
 
     // --- Dimension labels -----------------------------------------------------
@@ -431,7 +450,8 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
     // between the two clicks of a double-click, and the second click would miss.
     const elements = new Map();
 
-    function labelFor(key, text, className, constraint, index) {
+    /// The label element `key`, made on first use, showing `text` for the constraint at `index`.
+    function labelFor(key, text, className, { constraint, index }) {
       let element = elements.get(key);
       if (!element) {
         element = document.createElement("div");
@@ -456,50 +476,54 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       const wanted = new Set();
       labels = [];
       const stacked = new Map();
-      sketch.constraints.forEach((constraint, index) => {
+      for (const [index, constraint] of sketch.constraints.entries()) {
         if (VALUE_KINDS.includes(constraint.kind)) {
-          const anchor = model.dimensionAnchor(sketch, constraint);
-          if (!anchor) {
-            return;
-          }
-          const key = `${constraint.id}:dimension`;
-          wanted.add(key);
-          const element = labelFor(
-            key,
-            FORMAT[constraint.kind](constraint.value),
-            "sketch-dimension-label",
-            constraint,
-            index,
-          );
-          element.title = `${describe(constraint)}. Double-click to change, Delete removes it`;
-          element.ondblclick = (event) => {
-            event.stopPropagation();
-            openDimension({ constraint, anchor, index });
-          };
-          labels.push({ element, anchor, index, dx: 6, dy: -22 });
-          return;
+          addDimensionLabel(constraint, index, wanted);
+        } else if (showConstraints) {
+          addGlyphs(constraint, index, wanted, stacked);
         }
-        if (!showConstraints) {
-          return;
-        }
-        model.glyphAnchors(sketch, constraint).forEach((anchor, position) => {
-          // Glyphs that land on one spot sit side by side, not on top of each other.
-          const spot = anchor.map((value) => value.toFixed(2)).join(",");
-          const beside = stacked.get(spot) || 0;
-          stacked.set(spot, beside + 1);
-          const key = `${constraint.id}:${position}`;
-          wanted.add(key);
-          const element = labelFor(key, GLYPHS[constraint.kind], "sketch-glyph", constraint, index);
-          element.title = `${describe(constraint)}. Click to select, Delete removes it`;
-          labels.push({ element, anchor, index, dx: 4 + beside * 18, dy: 4 });
-        });
-      });
-      for (const [key, element] of elements) {
-        if (wanted.has(key)) {
-          continue;
-        }
+      }
+      for (const [key, element] of [...elements].filter(([name]) => !wanted.has(name))) {
         element.remove();
         elements.delete(key);
+      }
+    }
+
+    function addDimensionLabel(constraint, index, wanted) {
+      const anchor = model.dimensionAnchor(sketch, constraint);
+      if (!anchor) {
+        return;
+      }
+      const key = `${constraint.id}:dimension`;
+      wanted.add(key);
+      const element = labelFor(
+        key,
+        FORMAT[constraint.kind](constraint.value),
+        "sketch-dimension-label",
+        { constraint, index },
+      );
+      element.title = `${describe(constraint)}. Double-click to change, Delete removes it`;
+      element.ondblclick = (event) => {
+        event.stopPropagation();
+        openDimension({ constraint, anchor, index });
+      };
+      labels.push({ element, anchor, index, dx: 6, dy: -22 });
+    }
+
+    function addGlyphs(constraint, index, wanted, stacked) {
+      for (const [position, anchor] of model.glyphAnchors(sketch, constraint).entries()) {
+        // Glyphs that land on one spot sit side by side, not on top of each other.
+        const spot = anchor.map((value) => value.toFixed(2)).join(",");
+        const beside = stacked.get(spot) || 0;
+        stacked.set(spot, beside + 1);
+        const key = `${constraint.id}:${position}`;
+        wanted.add(key);
+        const element = labelFor(key, GLYPHS[constraint.kind], "sketch-glyph", {
+          constraint,
+          index,
+        });
+        element.title = `${describe(constraint)}. Click to select, Delete removes it`;
+        labels.push({ element, anchor, index, dx: 4 + beside * 18, dy: 4 });
       }
     }
 
@@ -529,7 +553,9 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (!active) {
         return;
       }
-      labels.forEach((label) => placeAt(label.element, label.anchor, label.dx, label.dy));
+      for (const label of labels) {
+        placeAt(label.element, label.anchor, label.dx, label.dy);
+      }
       if (dimension) {
         placeAt(ui.dimension, dimension.anchor, 6, 6);
       }
@@ -578,40 +604,22 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return;
       }
       if (dimension.offset) {
-        try {
-          const made = root.SketchTools.offsetChain(
-            sketch,
-            dimension.offset.id,
-            dimension.offset.side * value,
-          );
-          if (change(made.sketch)) {
-            closeDimension();
-            selection = made.ids;
-            setMessage(
-              "Offset " +
-                made.ids.length +
-                (made.ids.length === 1 ? " shape" : " shapes") +
-                " by " +
-                value,
-            );
-            render();
-          }
-        } catch (error) {
-          setMessage(error.message);
-        }
+        attempt(() => acceptOffset(value));
         return;
       }
       if (dimension.fillet) {
-        try {
-          const rounded = model.addFillet(sketch, dimension.fillet, value);
-          if (change(rounded.sketch)) {
+        attempt(() => {
+          if (change(model.addFillet(sketch, dimension.fillet, value).sketch)) {
             closeDimension();
           }
-        } catch (error) {
-          setMessage(error.message);
-        }
+        });
         return;
       }
+      acceptConstraint(value);
+    }
+
+    /// A new dimension, or a changed one, with `value`.
+    function acceptConstraint(value) {
       const constraint = { ...dimension.constraint, value };
       const next =
         dimension.index === null || dimension.index === undefined
@@ -620,6 +628,31 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (change(next)) {
         closeDimension();
       }
+    }
+
+    /// Runs `edit`, showing the message of any Error it throws.
+    function attempt(edit) {
+      try {
+        edit();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    function acceptOffset(value) {
+      const made = root.SketchTools.offsetChain(
+        sketch,
+        dimension.offset.id,
+        dimension.offset.side * value,
+      );
+      if (!change(made.sketch)) {
+        return;
+      }
+      closeDimension();
+      selection = made.ids;
+      const shapes = made.ids.length === 1 ? "shape" : "shapes";
+      setMessage(`Offset ${made.ids.length} ${shapes} by ${value}`);
+      render();
     }
 
     // --- Changing the sketch ---------------------------------------------------
@@ -638,35 +671,41 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
       const solved = solver.solve(gcs, next, options);
       if (!solved.ok) {
-        // The solver reports every constraint in the clashing group, which can
-        // be most of a rectangle. The dimensions are what a person set on
-        // purpose, so name those, and fall back to the group when there are none.
-        const named = solved.conflicting.map((index) => next.constraints[index]).filter(Boolean);
-        const dimensions = named.filter((constraint) => VALUE_KINDS.includes(constraint.kind));
-        const shown = (dimensions.length > 0 ? dimensions : named).slice(0, 3);
-        conflicting = shown.map((constraint) => constraint.id);
-        setMessage(
-          shown.length > 0
-            ? `That conflicts with ${shown.map(describe).join(" and ")}`
-            : "That conflicts with the constraints already there",
-        );
-        render();
+        refuse(next, solved);
         return false;
       }
+      const dragging = Boolean(options?.drag);
       // A drag is one step in the history, taken when it starts.
-      if (!options?.drag) {
+      if (!dragging) {
         remember();
       }
-      sketch = solved.sketch;
+      ({ sketch } = solved);
       dirty = true;
       conflicting = [];
       refreshStates(options?.drag);
       message = "";
       render();
-      if (!options?.drag) {
+      if (!dragging) {
         sync();
       }
       return true;
+    }
+
+    /// Says which constraints `next` ran into.
+    function refuse(next, solved) {
+      // The solver reports every constraint in the clashing group, which can
+      // be most of a rectangle. The dimensions are what a person set on
+      // purpose, so name those, and fall back to the group when there are none.
+      const named = solved.conflicting.map((index) => next.constraints[index]).filter(Boolean);
+      const dimensions = named.filter((constraint) => VALUE_KINDS.includes(constraint.kind));
+      const shown = (dimensions.length > 0 ? dimensions : named).slice(0, 3);
+      conflicting = shown.map((constraint) => constraint.id);
+      setMessage(
+        shown.length > 0
+          ? `That conflicts with ${shown.map(describe).join(" and ")}`
+          : "That conflicts with the constraints already there",
+      );
+      render();
     }
 
     // --- Undo and redo ---------------------------------------------------------
@@ -717,6 +756,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       while (active && liveSync && !model.sameSketch(sketch, synced)) {
         const sent = copy(sketch);
         try {
+          // biome-ignore lint/performance/noAwaitInLoops: one update at a time, in order, by design
           await host.updateSketch(editing.id, sent);
           synced = sent;
         } catch (error) {
@@ -789,9 +829,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (dragging) {
         return;
       }
-      const result = solver.entityStates(gcs, sketch);
-      states = result.states;
-      dof = result.dof;
+      ({ states, dof } = solver.entityStates(gcs, sketch));
     }
 
     // --- Tools -------------------------------------------------------------------
@@ -843,27 +881,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (!raw) {
         return;
       }
-      let point = target(raw);
-      if (tool === "line" && pending.length > 0 && !point.reference && !point.curve) {
-        // Drawing nearly level or upright makes the line exactly so.
-        const direction = model.alignment(pending[0].uv, point.uv, ALIGN_DEGREES);
-        if (direction === "horizontal") {
-          point = {
-            uv: [point.uv[0], pending[0].uv[1]],
-            reference: null,
-            curve: null,
-            align: direction,
-          };
-        }
-        if (direction === "vertical") {
-          point = {
-            uv: [pending[0].uv[0], point.uv[1]],
-            reference: null,
-            curve: null,
-            align: direction,
-          };
-        }
-      }
+      const point = aligned(target(raw));
       if (
         tool === "tangent-arc" &&
         pending.length === 0 &&
@@ -882,129 +900,156 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       finishShape();
     }
 
-    function finishShape() {
-      const points = pending;
-      let next = null;
-      let added = null;
-      let joins = [];
-      if (tool === "line") {
-        added = model.addLine(sketch, points[0].uv, points[1].uv);
-        joins = [
+    /// Drawing a line nearly level or upright makes it exactly so.
+    function aligned(point) {
+      if (!(tool === "line" && pending.length > 0 && !point.reference && !point.curve)) {
+        return point;
+      }
+      const from = pending[0].uv;
+      const direction = model.alignment(from, point.uv, ALIGN_DEGREES);
+      if (direction === "horizontal") {
+        return { uv: [point.uv[0], from[1]], reference: null, curve: null, align: direction };
+      }
+      if (direction === "vertical") {
+        return { uv: [from[0], point.uv[1]], reference: null, curve: null, align: direction };
+      }
+      return point;
+    }
+
+    /// For each drawing tool, its shape from the clicked points: {next, added,
+    /// joins}, with `next` null when the shape has no size. `joins` pairs each
+    /// click with the new point it becomes.
+    const DRAWN = {
+      line: (points) => {
+        const added = model.addLine(sketch, points[0].uv, points[1].uv);
+        const joins = [
           [points[0], `${added.id}.p0`],
           [points[1], `${added.id}.p1`],
         ];
-        next = added.sketch;
-        if (points[1].align) {
-          next = model.withConstraint(next, { kind: points[1].align, e: added.id });
-        }
-      } else if (tool === "rectangle") {
-        added = model.addRectangle(sketch, points[0].uv, points[1].uv);
-        next = added?.sketch;
-        if (added) {
-          joins = [
-            [points[0], `${added.ids[0]}.p0`],
-            [points[1], `${added.ids[2]}.p0`],
-          ];
-        }
-      } else if (tool === "circle") {
+        const next = points[1].align
+          ? model.withConstraint(added.sketch, { kind: points[1].align, e: added.id })
+          : added.sketch;
+        return { next, added, joins };
+      },
+      rectangle: (points) => {
+        const added = model.addRectangle(sketch, points[0].uv, points[1].uv);
+        const joins = added
+          ? [
+              [points[0], `${added.ids[0]}.p0`],
+              [points[1], `${added.ids[2]}.p0`],
+            ]
+          : [];
+        return { next: added?.sketch, added, joins };
+      },
+      circle: (points) => {
         const r = Math.hypot(points[1].uv[0] - points[0].uv[0], points[1].uv[1] - points[0].uv[1]);
-        added = r > 1e-6 ? model.addCircle(sketch, points[0].uv, r) : null;
-        next = added?.sketch;
-        if (added) {
-          joins = [[points[0], `${added.id}.c`]];
-        }
-      } else if (tool === "arc") {
-        added = model.addArc(sketch, points[0].uv, points[1].uv, points[2].uv);
-        next = added?.sketch;
-        if (added) {
-          // The arc may run the other way round, so join each end to whichever
-          // of its own ends is nearer.
-          const arc = next.entities.find((entity) => entity.id === added.id);
-          const ends = ["p0", "p1"].map((name) => solver.pointOf(next, `${added.id}.${name}`));
-          points.slice(0, 2).forEach((point) => {
-            const nearer =
-              Math.hypot(ends[0][0] - point.uv[0], ends[0][1] - point.uv[1]) <=
-              Math.hypot(ends[1][0] - point.uv[0], ends[1][1] - point.uv[1])
-                ? "p0"
-                : "p1";
-            joins.push([point, `${arc.id}.${nearer}`]);
-          });
+        const added = r > 1e-6 ? model.addCircle(sketch, points[0].uv, r) : null;
+        return { next: added?.sketch, added, joins: added ? [[points[0], `${added.id}.c`]] : [] };
+      },
+      arc: (points) => {
+        const added = model.addArc(sketch, points[0].uv, points[1].uv, points[2].uv);
+        return { next: added?.sketch, added, joins: added ? arcJoins(points, added) : [] };
+      },
+    };
+
+    /// The arc may run the other way round, so join each end to whichever of
+    /// its own ends is nearer.
+    function arcJoins(points, added) {
+      const ends = ["p0", "p1"].map((name) => solver.pointOf(added.sketch, `${added.id}.${name}`));
+      return points.slice(0, 2).map((point) => {
+        const nearer =
+          Math.hypot(ends[0][0] - point.uv[0], ends[0][1] - point.uv[1]) <=
+          Math.hypot(ends[1][0] - point.uv[0], ends[1][1] - point.uv[1])
+            ? "p0"
+            : "p1";
+        return [point, `${added.id}.${nearer}`];
+      });
+    }
+
+    /// The shape of a button tool, as DRAWN gives one.
+    function buttonShape(points) {
+      const added = buildShape(points, sketch, false);
+      if (!added) {
+        return { next: null, added, joins: [] };
+      }
+      let next = added.sketch;
+      if (tool === "center-rectangle" && points[0].reference) {
+        next = model.centreOn(next, points[0].reference, added.diagonals);
+      }
+      // The circle has no point of its own where it was clicked, so a clicked sketch point goes on the circle.
+      if (tool === "circle-3") {
+        for (const point of points.filter((item) => item.reference)) {
+          next = model.withConstraint(next, { kind: "point_on", a: point.reference, b: added.id });
         }
       }
-      if (BUTTON_TOOLS.includes(tool)) {
-        added = buildShape(points, sketch, false);
-        next = added?.sketch;
-        if (added) {
-          joins = buttonJoins(points, added);
-        }
-        if (added && tool === "center-rectangle" && points[0].reference) {
-          next = model.centreOn(next, points[0].reference, added.diagonals);
-        }
-        // The circle has no point of its own where it was clicked, so a clicked sketch point goes on the circle.
-        if (added && tool === "circle-3") {
-          for (const point of points) {
-            if (point.reference) {
-              next = model.withConstraint(next, {
-                kind: "point_on",
-                a: point.reference,
-                b: added.id,
-              });
-            }
-          }
-        }
-      }
-      if (!next) {
+      return { next, added, joins: buttonJoins(points, added) };
+    }
+
+    function finishShape() {
+      const points = pending;
+      const made = joinedShape(points);
+      if (!made) {
         pending = [];
         setMessage("That shape has no size");
         render();
         return;
       }
-      for (const [snapped, fresh] of joins) {
-        next = model.join(next, snapped, fresh);
-      }
       const closedLoop =
         tool === "line" && points[1].reference && points[1].reference === chainStart;
-      if (!change(next)) {
-        pending = [];
-        render();
-        return;
-      }
-      if (tool === "line" && !closedLoop) {
-        if (!chainStart) {
-          chainStart = points[0].reference || `${added.id}.p0`;
-        }
-        pending = [{ uv: solver.pointOf(sketch, `${added.id}.p1`), reference: `${added.id}.p1` }];
-        setMessage(PLACING.line[0]);
+      const accepted = change(made.next);
+      if (accepted && tool === "line" && !closedLoop) {
+        continueChain(points[0], made.added);
       } else {
-        chainStart = null;
+        // A refused shape keeps the chain it was part of; a finished one ends it.
+        chainStart = accepted ? null : chainStart;
         pending = [];
       }
       render();
     }
+
+    /// The current tool's shape from `points`, joined to what each click
+    /// snapped to: {next, added}. Null when it has no size.
+    function joinedShape(points) {
+      const made = BUTTON_TOOLS.includes(tool) ? buttonShape(points) : DRAWN[tool](points);
+      if (!made.next) {
+        return null;
+      }
+      let { next } = made;
+      for (const [snapped, fresh] of made.joins) {
+        next = model.join(next, snapped, fresh);
+      }
+      return { next, added: made.added };
+    }
     let chainStart = null;
 
-    /// Which new point each click of a button tool joins: [[snapped, fresh]].
+    /// A line just drawn: the next one starts at its end.
+    function continueChain(first, added) {
+      if (!chainStart) {
+        chainStart = first.reference || `${added.id}.p0`;
+      }
+      pending = [{ uv: solver.pointOf(sketch, `${added.id}.p1`), reference: `${added.id}.p1` }];
+      setMessage(PLACING.line[0]);
+    }
+
+    /// For each button tool, which new point each click joins: [[snapped, fresh]].
     /// A point clicked on an existing point or curve stays on it.
+    const BUTTON_JOINS = {
+      "center-rectangle": (points, added) => [[points[1], `${added.ids[2]}.p0`]],
+      polygon: (points, added) => [
+        [points[0], `${added.circle}.c`],
+        [points[1], `${added.ids[0]}.p0`],
+      ],
+      slot: (points, added) => [
+        [points[0], `${added.arcs[0]}.c`],
+        [points[1], `${added.arcs[1]}.c`],
+      ],
+      "tangent-arc": (points, added) => [
+        [points[1], `${added.id}.${added.startEnd === "p0" ? "p1" : "p0"}`],
+      ],
+    };
+
     function buttonJoins(points, added) {
-      if (tool === "center-rectangle") {
-        return [[points[1], `${added.ids[2]}.p0`]];
-      }
-      if (tool === "polygon") {
-        return [
-          [points[0], `${added.circle}.c`],
-          [points[1], `${added.ids[0]}.p0`],
-        ];
-      }
-      if (tool === "slot") {
-        return [
-          [points[0], `${added.arcs[0]}.c`],
-          [points[1], `${added.arcs[1]}.c`],
-        ];
-      }
-      if (tool === "tangent-arc") {
-        return [[points[1], `${added.id}.${added.startEnd === "p0" ? "p1" : "p0"}`]];
-      }
-      return [];
+      return Object.hasOwn(BUTTON_JOINS, tool) ? BUTTON_JOINS[tool](points, added) : [];
     }
 
     function endChain() {
@@ -1122,8 +1167,8 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         (id) => sketch.entities.some((entity) => entity.id === id),
       );
       const last = selection.length > 0 ? model.entityIdOf(selection.at(-1)) : null;
-      const line = sketch.entities.find((entity) => entity.id === last && entity.kind === "line");
-      return line && ids.length > 1 ? { ids: ids.filter((id) => id !== last), line: last } : null;
+      const across = sketch.entities.find((entity) => entity.id === last && entity.kind === "line");
+      return across && ids.length > 1 ? { ids: ids.filter((id) => id !== last), line: last } : null;
     }
 
     /// Copies the selected shapes across the selected line, tied to the originals
@@ -1174,13 +1219,13 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
 
     /// Opens the radius box for rounding the corner at `reference`.
     function startFillet(reference) {
-      const radius = model.suggestFilletRadius(sketch, reference);
-      if (radius === null) {
+      const suggested = model.suggestFilletRadius(sketch, reference);
+      if (suggested === null) {
         setMessage("Click a point where exactly two lines meet");
         return;
       }
       openDimension({
-        constraint: { kind: "radius", value: radius },
+        constraint: { kind: "radius", value: suggested },
         anchor: solver.pointOf(sketch, reference),
         index: null,
         fillet: reference,
@@ -1198,29 +1243,29 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         setMessage("Click a line, arc or circle");
         return;
       }
-      try {
-        if (tool === "offset") {
-          const side = root.SketchTools.sideOf(sketch, id, under.uv) || 1;
-          openDimension({
-            constraint: { kind: "distance", value: 5 },
-            anchor: under.uv,
-            index: null,
-            offset: { id, side, edited: false },
-          });
-          setMessage("Move to the side to offset to, type a distance, press Enter");
-          updateOffsetPreview();
-          return;
-        }
-        const edit =
-          tool === "trim"
-            ? root.SketchTools.trimEntity(sketch, id, under.uv)
-            : root.SketchTools.extendEntity(sketch, id, under.uv);
-        if (change(edit.sketch)) {
-          selection = [];
-          setMessage(tool === "trim" ? `Trimmed ${id}` : `Extended ${id}`);
-        }
-      } catch (error) {
-        setMessage(error.message);
+      attempt(() => (tool === "offset" ? startOffset(id, under.uv) : trimOrExtend(id, under.uv)));
+    }
+
+    function startOffset(id, uv) {
+      const side = root.SketchTools.sideOf(sketch, id, uv) || 1;
+      openDimension({
+        constraint: { kind: "distance", value: 5 },
+        anchor: uv,
+        index: null,
+        offset: { id, side, edited: false },
+      });
+      setMessage("Move to the side to offset to, type a distance, press Enter");
+      updateOffsetPreview();
+    }
+
+    function trimOrExtend(id, uv) {
+      const edit =
+        tool === "trim"
+          ? root.SketchTools.trimEntity(sketch, id, uv)
+          : root.SketchTools.extendEntity(sketch, id, uv);
+      if (change(edit.sketch)) {
+        selection = [];
+        setMessage(tool === "trim" ? `Trimmed ${id}` : `Extended ${id}`);
       }
     }
 
@@ -1293,18 +1338,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       if (!uv) {
         return;
       }
-      if (
-        press &&
-        !press.dragging &&
-        Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_PIXELS &&
-        press.hit &&
-        press.hit.reference !== model.ORIGIN &&
-        !isReferenceEntity(model.entityIdOf(press.hit.reference))
-      ) {
-        press.dragging = true;
-        remember();
-        host.setCameraEnabled(false);
-      }
+      startDragPastSlop(event);
       if (press?.dragging) {
         const delta = [uv[0] - press.uv[0], uv[1] - press.uv[1]];
         if (change(sketch, { drag: { ref: press.hit.reference, delta } })) {
@@ -1316,39 +1350,112 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         moveOffset(uv);
         return;
       }
-      const under = ["line", "select", "dimension", "fillet", "trim", "extend", "offset"].includes(
-        tool,
-      )
-        ? model.hit(sketch, uv, radius(SNAP_PIXELS, uv))
-        : null;
-      const snapped = DRAWING.includes(tool) ? target(uv) : { uv };
-      hover = {
-        uv: snapped.uv,
-        hit: under,
-        snap: snapped.reference || snapped.curve ? snapped : null,
-      };
-      if (tool === "line" && pending.length > 0 && !snapped.reference && !snapped.curve) {
-        const direction = model.alignment(pending[0].uv, uv, ALIGN_DEGREES);
-        if (direction === "horizontal") {
-          hover.uv = [uv[0], pending[0].uv[1]];
-        }
-        if (direction === "vertical") {
-          hover.uv = [pending[0].uv[0], uv[1]];
-        }
-      }
-      if (tool === "project") {
-        hover.project = host.pickProjectable(event);
-      }
-      renderer.domElement.style.cursor =
-        tool === "project"
-          ? hover.project
-            ? "pointer"
-            : "crosshair"
-          : under && tool === "select"
-            ? "move"
-            : "crosshair";
+      hover = hoverAt(event, uv);
+      renderer.domElement.style.cursor = cursorFor(hover);
       render();
     }
+
+    /// A press on a point or a shape becomes a drag once it has moved a few pixels.
+    function startDragPastSlop(event) {
+      if (!press || press.dragging || !press.hit) {
+        return;
+      }
+      const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_PIXELS;
+      const { reference } = press.hit;
+      if (moved && reference !== model.ORIGIN && !isReferenceEntity(model.entityIdOf(reference))) {
+        press.dragging = true;
+        remember();
+        host.setCameraEnabled(false);
+      }
+    }
+
+    const HITS_UNDER_POINTER = [
+      "line",
+      "select",
+      "dimension",
+      "fillet",
+      "trim",
+      "extend",
+      "offset",
+    ];
+
+    /// What the pointer at `uv` is over and would snap to.
+    function hoverAt(event, uv) {
+      const snapped = DRAWING.includes(tool) ? target(uv) : { uv };
+      const free = !(snapped.reference || snapped.curve);
+      return {
+        uv: hoverUv(uv, snapped, free),
+        hit: HITS_UNDER_POINTER.includes(tool) ? hitAt(uv) : null,
+        snap: free ? null : snapped,
+        project: tool === "project" ? host.pickProjectable(event) : undefined,
+      };
+    }
+
+    /// Where the pointer draws to: a free point on a line in progress keeps it level or upright.
+    function hoverUv(uv, snapped, free) {
+      return tool === "line" && pending.length > 0 && free
+        ? alignedPreview(uv, snapped.uv)
+        : snapped.uv;
+    }
+
+    const hitAt = (uv) => model.hit(sketch, uv, radius(SNAP_PIXELS, uv));
+
+    /// The pointer for a line in progress, made level or upright when nearly so.
+    function alignedPreview(uv, fallback) {
+      const from = pending[0].uv;
+      const direction = model.alignment(from, uv, ALIGN_DEGREES);
+      if (direction === "horizontal") {
+        return [uv[0], from[1]];
+      }
+      if (direction === "vertical") {
+        return [from[0], uv[1]];
+      }
+      return fallback;
+    }
+
+    function cursorFor(over) {
+      if (tool === "project") {
+        return over.project ? "pointer" : "crosshair";
+      }
+      return over.hit && tool === "select" ? "move" : "crosshair";
+    }
+
+    /// For the tools a press does more than place a point with, what it does.
+    const PRESSES = {
+      trim: (event) => cutClick(selectionUnder(event)),
+      extend: (event) => cutClick(selectionUnder(event)),
+      offset: (event) => cutClick(selectionUnder(event)),
+      select: (event) => {
+        const under = selectionUnder(event);
+        if (under) {
+          press = {
+            x: event.clientX,
+            y: event.clientY,
+            hit: under.hit,
+            uv: under.uv,
+            dragging: false,
+            additive: event.shiftKey,
+          };
+        }
+      },
+      dimension: (event) => dimensionClick(selectionUnder(event)?.hit),
+      fillet: (event) => {
+        const under = selectionUnder(event);
+        if (under?.hit && under.hit.kind === "point") {
+          startFillet(under.hit.reference);
+        } else {
+          setMessage("Click a point where two lines meet");
+        }
+      },
+      project: (event) => {
+        const pick = host.pickProjectable(event);
+        if (pick) {
+          projectPick(pick);
+        } else {
+          setMessage("Nothing to project there. Click an edge of another sketch, or of the part");
+        }
+      },
+    };
 
     function pointerDown(event) {
       if (event.button !== 0) {
@@ -1356,72 +1463,24 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       }
       if (dimension?.offset) {
         acceptDimension();
-        return;
-      }
-      if (dimension) {
+      } else if (dimension) {
         addSecondPick(event);
-        return;
+      } else if (Object.hasOwn(PRESSES, tool)) {
+        PRESSES[tool](event);
+      } else {
+        place(event);
       }
-      if (tool === "trim" || tool === "extend" || tool === "offset") {
-        cutClick(selectionUnder(event));
-        return;
-      }
-      if (tool === "select") {
-        const under = selectionUnder(event);
-        if (!under) {
-          return;
-        }
-        press = {
-          x: event.clientX,
-          y: event.clientY,
-          hit: under.hit,
-          uv: under.uv,
-          dragging: false,
-          additive: event.shiftKey,
-        };
-        return;
-      }
-      if (tool === "dimension") {
-        const under = selectionUnder(event);
-        dimensionClick(under?.hit);
-        return;
-      }
-      if (tool === "fillet") {
-        const under = selectionUnder(event);
-        if (under?.hit && under.hit.kind === "point") {
-          startFillet(under.hit.reference);
-        } else {
-          setMessage("Click a point where two lines meet");
-        }
-        return;
-      }
-      if (tool === "project") {
-        const pick = host.pickProjectable(event);
-        if (pick) {
-          projectPick(pick);
-        } else {
-          setMessage("Nothing to project there. Click an edge of another sketch, or of the part");
-        }
-        return;
-      }
-      place(event);
     }
 
     function pointerUp() {
-      if (!press) {
-        return;
-      }
       const finished = press;
       press = null;
+      if (finished === null) {
+        return;
+      }
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: startDragPastSlop sets dragging, which Biome's inference does not follow
       if (finished.dragging) {
-        host.setCameraEnabled(true);
-        refreshStates(false);
-        // A drag the solver refused throughout is not a step to undo.
-        if (undoStack.length > 0 && model.sameSketch(undoStack.at(-1), sketch)) {
-          undoStack.pop();
-        }
-        render();
-        sync();
+        endDrag();
         return;
       }
       selectedConstraint = null;
@@ -1431,6 +1490,17 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         selection = [];
       }
       render();
+    }
+
+    function endDrag() {
+      host.setCameraEnabled(true);
+      refreshStates(false);
+      // A drag the solver refused throughout is not a step to undo.
+      if (undoStack.length > 0 && model.sameSketch(undoStack.at(-1), sketch)) {
+        undoStack.pop();
+      }
+      render();
+      sync();
     }
 
     function doubleClick() {
@@ -1446,77 +1516,15 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
         return false;
       }
       if (event.target === ui.dimension) {
-        const orientation = ORIENTATIONS[event.key.toLowerCase()];
-        if (event.key === "Enter") {
-          acceptDimension();
-        } else if (event.key === "Escape") {
-          closeDimension();
-        } else if (
-          orientation &&
-          dimension?.selection &&
-          (dimension.index === null || dimension.index === undefined)
-        ) {
-          const suggestion = model.suggestDimension(sketch, dimension.selection, orientation);
-          if (suggestion) {
-            openDimension({
-              constraint: suggestion.constraint,
-              anchor: suggestion.anchor,
-              index: null,
-              selection: dimension.selection,
-            });
-          }
-        } else {
-          return false;
-        }
-        event.preventDefault();
-        return true;
+        return dimensionKey(event);
       }
       const key = event.key.toLowerCase();
-      if ((event.metaKey || event.ctrlKey) && (key === "z" || key === "y")) {
-        if (key === "y" || event.shiftKey) {
-          redo();
-        } else {
-          undo();
-        }
-        event.preventDefault();
-        return true;
-      }
-      if (event.metaKey || event.ctrlKey) {
-        return false;
-      }
-      if (event.key === "Escape") {
-        if (pending.length > 0) {
-          endChain();
-        } else if (selection.length > 0 || selectedConstraint) {
-          selection = [];
-          selectedConstraint = null;
-          render();
-        } else if (tool !== "select") {
-          setTool("select");
-        } else if (sketch.entities.length === 0) {
-          cancel();
-        }
-        return true;
-      }
-      if (event.key === "Enter") {
-        if (tool === "line" && pending.length > 0) {
-          endChain();
-        } else {
-          finish();
-        }
-        return true;
-      }
-      if (key === "x") {
-        toggleConstruction();
-        return true;
-      }
-      if (key === "m") {
-        mirrorSelection();
-        return true;
-      }
-      if (event.key === "Delete" || event.key === "Backspace") {
-        deleteSelection();
-        event.preventDefault();
+      return event.metaKey || event.ctrlKey ? commandKey(event, key) : plainKey(event, key);
+    }
+
+    function plainKey(event, key) {
+      if (Object.hasOwn(KEYS, key)) {
+        KEYS[key](event);
         return true;
       }
       if (TOOL_KEYS[key]) {
@@ -1526,52 +1534,144 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       return false;
     }
 
+    /// Cmd+Z undoes, Cmd+Shift+Z and Cmd+Y redo. Other command keys are not ours.
+    function commandKey(event, key) {
+      if (key !== "z" && key !== "y") {
+        return false;
+      }
+      if (key === "y" || event.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
+      event.preventDefault();
+      return true;
+    }
+
+    /// The keys of the sketch itself, by the lower case of event.key.
+    const KEYS = {
+      escape: () => stepBack(),
+      enter: () => {
+        if (tool === "line" && pending.length > 0) {
+          endChain();
+        } else {
+          finish();
+        }
+      },
+      x: () => toggleConstruction(),
+      m: () => mirrorSelection(),
+      delete: (event) => {
+        deleteSelection();
+        event.preventDefault();
+      },
+      backspace: (event) => {
+        deleteSelection();
+        event.preventDefault();
+      },
+    };
+
+    /// Escape steps back one level: the shape in progress, the selection, the
+    /// tool, and last an empty sketch.
+    function stepBack() {
+      if (pending.length > 0) {
+        endChain();
+      } else if (selection.length > 0 || selectedConstraint) {
+        selection = [];
+        selectedConstraint = null;
+        render();
+      } else if (tool !== "select") {
+        setTool("select");
+      } else if (sketch.entities.length === 0) {
+        cancel();
+      }
+    }
+
+    /// A key in the dimension box. H, V and A re-measure two points.
+    function dimensionKey(event) {
+      const orientation = ORIENTATIONS[event.key.toLowerCase()];
+      if (event.key === "Enter") {
+        acceptDimension();
+      } else if (event.key === "Escape") {
+        closeDimension();
+      } else if (orientation && dimension?.selection && isNewDimension(dimension)) {
+        reorient(orientation);
+      } else {
+        return false;
+      }
+      event.preventDefault();
+      return true;
+    }
+
+    const isNewDimension = (open) => open.index === null || open.index === undefined;
+
+    function reorient(orientation) {
+      const suggestion = model.suggestDimension(sketch, dimension.selection, orientation);
+      if (suggestion) {
+        openDimension({
+          constraint: suggestion.constraint,
+          anchor: suggestion.anchor,
+          index: null,
+          selection: dimension.selection,
+        });
+      }
+    }
+
     // --- The panel -----------------------------------------------------------------------
 
     function renderPanel() {
-      ui.tools.forEach((button) => button.classList.toggle("active", button.dataset.tool === tool));
-      ui.constraints.forEach((button) => {
-        let usable = true;
-        try {
-          model.constraintsFor(sketch, button.dataset.constraint, selection);
-        } catch {
-          usable = false;
-        }
-        button.disabled = !usable;
-      });
-      if (ui.toggle) {
-        ui.toggle.classList.toggle("active", showConstraints);
-      }
+      renderButtons();
+      ui.toggle?.classList.toggle("active", showConstraints);
       if (ui.mirror) {
         ui.mirror.disabled = !mirrorPlan();
       }
       if (ui.construction) {
-        const known = new Set(
-          sketch.entities.filter((entity) => !entity.reference).map((entity) => entity.id),
-        );
-        ui.construction.disabled = !selection.some((reference) =>
-          known.has(model.entityIdOf(reference)),
-        );
-        ui.construction.classList.toggle(
-          "active",
-          selection.some((reference) =>
-            sketch.entities.some(
-              (entity) =>
-                entity.id === model.entityIdOf(reference) &&
-                entity.construction &&
-                !entity.reference,
-            ),
-          ),
-        );
+        renderConstructionButton();
       }
-      const constrained =
-        dof === 0 && sketch.entities.length > 0
-          ? "Fully constrained"
-          : dof === null
-            ? ""
-            : `${dof} freedom left`;
       ui.status.textContent = message || (pending.length > 0 ? "" : HINTS[tool]);
-      ui.state.textContent = constrained;
+      ui.state.textContent = freedom();
+    }
+
+    function renderButtons() {
+      for (const button of ui.tools) {
+        button.classList.toggle("active", button.dataset.tool === tool);
+      }
+      for (const button of ui.constraints) {
+        button.disabled = !usable(button.dataset.constraint);
+      }
+    }
+
+    /// Whether the constraint button `kind` can apply to the selection.
+    function usable(kind) {
+      try {
+        model.constraintsFor(sketch, kind, selection);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function renderConstructionButton() {
+      const known = new Set(
+        sketch.entities.filter((entity) => !entity.reference).map((entity) => entity.id),
+      );
+      const picked = selection.filter((reference) => known.has(model.entityIdOf(reference)));
+      ui.construction.disabled = picked.length === 0;
+      ui.construction.classList.toggle(
+        "active",
+        picked.some((reference) =>
+          sketch.entities.some(
+            (entity) => entity.id === model.entityIdOf(reference) && entity.construction,
+          ),
+        ),
+      );
+    }
+
+    /// The freedom the sketch has left, in words.
+    function freedom() {
+      if (dof === 0 && sketch.entities.length > 0) {
+        return "Fully constrained";
+      }
+      return dof === null ? "" : `${dof} freedom left`;
     }
 
     // --- Starting and stopping ---------------------------------------------------------------
@@ -1628,14 +1728,14 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       dimension = null;
       press = null;
       ui.dimension.style.display = "none";
-      elements.forEach((element) => element.remove());
+      for (const element of elements.values()) {
+        element.remove();
+      }
       elements.clear();
       labels = [];
       hover = null;
       snapMarker.style.display = "none";
-      while (group.children.length > 0) {
-        dispose(group.children.pop());
-      }
+      clearGroup();
     }
 
     async function finish() {
@@ -1718,9 +1818,9 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       };
     }
 
-    ui.tools.forEach((button) =>
-      button.addEventListener("click", () => setTool(button.dataset.tool)),
-    );
+    for (const button of ui.tools) {
+      button.addEventListener("click", () => setTool(button.dataset.tool));
+    }
     ui.dimension.addEventListener("input", () => {
       if (!dimension?.offset) {
         return;
@@ -1728,9 +1828,9 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       dimension.offset.edited = true;
       updateOffsetPreview();
     });
-    ui.constraints.forEach((button) =>
-      button.addEventListener("click", () => applyConstraint(button.dataset.constraint)),
-    );
+    for (const button of ui.constraints) {
+      button.addEventListener("click", () => applyConstraint(button.dataset.constraint));
+    }
     ui.finish.addEventListener("click", finish);
     ui.cancel.addEventListener("click", cancel);
     if (ui.construction) {

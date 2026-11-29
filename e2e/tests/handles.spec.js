@@ -178,6 +178,23 @@ test("the camera orbits while extrude is open, and a click on another face moves
   expect((await handle(page)).value).toBe(4);
 });
 
+/// A visible top edge (z = 10) other than `first`, with its screen point, or null.
+async function otherTopEdge(page, request, first) {
+  const { edges } = await rpc(request, "describe_geometry");
+  return page.evaluate(
+    ([candidates, skip]) => {
+      for (const index of candidates.filter((candidate) => candidate !== skip)) {
+        const point = globalThis.__tcad.screenPointOf({ edge: index });
+        if (point?.visible) {
+          return { edge: index, x: point.x, y: point.y };
+        }
+      }
+      return null;
+    },
+    [edges.flatMap((item, index) => (item.centre[2] === 10 ? [index] : [])), first],
+  );
+}
+
 test("F with nothing selected picks an edge; its arrow drives the radius field, and Shift-click adds an edge", async ({
   page,
   request,
@@ -208,19 +225,7 @@ test("F with nothing selected picks an edge; its arrow drives the radius field, 
   );
 
   // A second top edge with Shift joins the first, and the radius stays.
-  const { edges } = await rpc(request, "describe_geometry");
-  const second = await page.evaluate(
-    ([candidates, first]) => {
-      for (const index of candidates.filter((candidate) => candidate !== first)) {
-        const point = globalThis.__tcad.screenPointOf({ edge: index });
-        if (point?.visible) {
-          return { edge: index, x: point.x, y: point.y };
-        }
-      }
-      return null;
-    },
-    [edges.flatMap((item, index) => (item.centre[2] === 10 ? [index] : [])), edge.edge],
-  );
+  const second = await otherTopEdge(page, request, edge.edge);
   await page.keyboard.down("Shift");
   await page.mouse.click(second.x, second.y);
   await page.keyboard.up("Shift");

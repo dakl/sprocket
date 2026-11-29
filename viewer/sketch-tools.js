@@ -45,7 +45,8 @@
 
   // --- Intersections ------------------------------------------------------
 
-  function lineLine(a, b, c, d, infiniteFirst) {
+  /// Where the segments [a, b] and [c, d] cross. With `infiniteFirst` the first is endless.
+  function lineLine([a, b], [c, d], infiniteFirst) {
     const [rx, ry] = [b[0] - a[0], b[1] - a[1]];
     const [sx, sy] = [d[0] - c[0], d[1] - c[1]];
     const cross = rx * sy - ry * sx;
@@ -69,7 +70,7 @@
   }
 
   /// The line a-b against the full circle. Points off the segment are dropped unless `infinite`.
-  function lineCircle(a, b, centre, radius, infinite) {
+  function lineCircle([a, b], { c: centre, r: radius }, infinite) {
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     const [fx, fy] = [a[0] - centre[0], a[1] - centre[1]];
     const A = dx * dx + dy * dy;
@@ -82,8 +83,8 @@
     if (discriminant < -1e-9) {
       return [];
     }
-    const root = Math.sqrt(Math.max(0, discriminant));
-    const ts = root < 1e-7 ? [-B / (2 * A)] : [(-B - root) / (2 * A), (-B + root) / (2 * A)];
+    const spread = Math.sqrt(Math.max(0, discriminant));
+    const ts = spread < 1e-7 ? [-B / (2 * A)] : [(-B - spread) / (2 * A), (-B + spread) / (2 * A)];
     const slack = EPS / Math.sqrt(A);
     return ts
       .filter((t) => infinite || (t >= -slack && t <= 1 + slack))
@@ -115,15 +116,15 @@
   /// Where `first` meets `second`. With `extendFirst`, a line is taken as endless and an arc as its whole circle.
   function intersections(_sketch, first, second, extendFirst) {
     if (first.kind === "line" && second.kind === "line") {
-      return lineLine(first.p0, first.p1, second.p0, second.p1, extendFirst);
+      return lineLine([first.p0, first.p1], [second.p0, second.p1], extendFirst);
     }
     if (first.kind === "line") {
-      return lineCircle(first.p0, first.p1, second.c, second.r, extendFirst).filter((point) =>
+      return lineCircle([first.p0, first.p1], second, extendFirst).filter((point) =>
         onArc(second, point),
       );
     }
     if (second.kind === "line") {
-      return lineCircle(second.p0, second.p1, first.c, first.r, false).filter(
+      return lineCircle([second.p0, second.p1], first, false).filter(
         (point) => extendFirst || onArc(first, point),
       );
     }
@@ -144,7 +145,7 @@
   /// touch the shape, constraints on its other points, and the whole-shape ones
   /// in KEEPS. A dimension that reads the shape's own ends goes.
   function surviving(sketch, id, moved) {
-    const kind = entityOf(sketch, id).kind;
+    const { kind } = entityOf(sketch, id);
     return sketch.constraints.filter((constraint) => {
       if (!mentions(constraint, id)) {
         return true;
@@ -177,23 +178,19 @@
   /// of an arc, or an angle from `a0` round a circle. A crossing that sits on
   /// an end of the shape is not one.
   function crossings(sketch, target) {
-    const found = [];
-    for (const other of sketch.entities) {
-      if (other.id === target.id) {
-        continue;
-      }
-      for (const point of intersections(sketch, target, other, false)) {
-        const at =
-          target.kind === "line"
-            ? parameterOnLine(target, point)
-            : sweep(target.kind === "arc" ? target.a0 : 0, angleAt(target.c, point));
-        found.push({ at, point, cutter: other.id });
-      }
-    }
+    const found = sketch.entities
+      .filter((other) => other.id !== target.id)
+      .flatMap((other) =>
+        intersections(sketch, target, other, false).map((point) => ({
+          at: positionOn(target, point),
+          point,
+          cutter: other.id,
+        })),
+      );
     found.sort((x, y) => x.at - y.at);
     const length = target.kind === "line" ? distance(target.p0, target.p1) : target.r;
     const slack = EPS / Math.max(length, EPS);
-    const top = target.kind === "line" ? 1 : target.kind === "arc" ? arcSpan(target) : TWO_PI;
+    const top = spanOf(target);
     return found
       .filter((crossing, index) => index === 0 || crossing.at - found[index - 1].at > slack)
       .filter(
@@ -202,9 +199,35 @@
       );
   }
 
+  /// Where `point` lies along `target`: 0..1 on a line, an angle from `a0` on
+  /// an arc, or from 0 round a circle.
+  function positionOn(target, point) {
+    if (target.kind === "line") {
+      return parameterOnLine(target, point);
+    }
+    return sweep(target.kind === "arc" ? target.a0 : 0, angleAt(target.c, point));
+  }
+
+  /// The top of positionOn's range for `target`.
+  function spanOf(target) {
+    if (target.kind === "line") {
+      return 1;
+    }
+    return target.kind === "arc" ? arcSpan(target) : TWO_PI;
+  }
+
   function parameterOnLine(line, point) {
     const [dx, dy] = [line.p1[0] - line.p0[0], line.p1[1] - line.p0[1]];
     return ((point[0] - line.p0[0]) * dx + (point[1] - line.p0[1]) * dy) / (dx * dx + dy * dy);
+  }
+
+  /// Sets an arc's start to the angle of `point`, keeping `target`'s end.
+  function startArcAt(entity, target, point) {
+    entity.a0 = angleAt(target.c, point);
+    entity.a1 = target.a1;
+    while (entity.a1 <= entity.a0) {
+      entity.a1 += TWO_PI;
+    }
   }
 
   /// Removes the piece of the line, arc or circle `id` that `uv` is on, between the
@@ -212,6 +235,32 @@
   /// middle splits the shape in two. Returns {sketch, ids} with the ids that now
   /// hold what was left, or throws.
   function trimEntity(sketch, id, uv) {
+    const target = trimmable(sketch, id);
+    const hits = crossings(sketch, target);
+    if (hits.length === 0) {
+      const gone = model().deleteEntities(sketch, [id]);
+      return { sketch: gone, ids: [] };
+    }
+    const next = copy(sketch);
+    const clickAt =
+      target.kind === "line"
+        ? Math.max(0, Math.min(1, parameterOnLine(target, uv)))
+        : positionOn(target, uv);
+    const before = [...hits].reverse().find((hit) => hit.at <= clickAt) || null;
+    const after = hits.find((hit) => hit.at > clickAt) || null;
+    if (target.kind === "circle") {
+      return trimCircle(next, target, hits, { before, after });
+    }
+    if (before && after) {
+      return splitAt(next, target, before, after);
+    }
+    if (!(before || after)) {
+      fail("Nothing to trim there");
+    }
+    return cutBack(next, target, { before, after });
+  }
+
+  function trimmable(sketch, id) {
     const target = entityOf(sketch, id);
     if (!target) {
       fail("Nothing to trim there");
@@ -219,128 +268,119 @@
     if (target.reference) {
       fail("A projected reference is locked, so it cannot be trimmed");
     }
-    const hits = crossings(sketch, target);
-    if (hits.length === 0) {
-      const gone = model().deleteEntities(sketch, [id]);
-      return { sketch: gone, ids: [] };
+    return target;
+  }
+
+  /// The piece between two neighbouring crossings goes; the rest is an arc from the far end back round.
+  function trimCircle(next, target, hits, { before, after }) {
+    if (hits.length < 2) {
+      fail("A circle needs two crossings before part of it can be trimmed");
     }
-    const next = copy(sketch);
+    const { id } = target;
+    const from = before || hits.at(-1);
+    const to = after || hits[0];
+    const start = angleAt(target.c, to.point);
+    let end = angleAt(target.c, from.point);
+    while (end <= start) {
+      end += TWO_PI;
+    }
+    next.constraints = surviving(next, id, []);
+    Object.assign(entityOf(next, id), { kind: "arc", a0: start, a1: end });
+    tie(next, "point_on", { a: `${id}.p0`, b: to.cutter });
+    tie(next, "point_on", { a: `${id}.p1`, b: from.cutter });
+    return { sketch: next, ids: [id] };
+  }
+
+  /// One end is cut back to a crossing: `after` cuts the start, `before` cuts the end.
+  function cutBack(next, target, { before, after }) {
+    const { id } = target;
     const entity = entityOf(next, id);
-    const clickAt =
-      target.kind === "line"
-        ? Math.max(0, Math.min(1, parameterOnLine(target, uv)))
-        : sweep(target.kind === "arc" ? target.a0 : 0, angleAt(target.c, uv));
-    const before = [...hits].reverse().find((hit) => hit.at <= clickAt) || null;
-    const after = hits.find((hit) => hit.at > clickAt) || null;
-
-    if (target.kind === "circle") {
-      if (hits.length < 2) {
-        fail("A circle needs two crossings before part of it can be trimmed");
-      }
-      // The piece between two neighbouring crossings goes; the rest is an arc from the far end back round.
-      const from = before || hits.at(-1);
-      const to = after || hits[0];
-      const start = angleAt(target.c, to.point);
-      let end = angleAt(target.c, from.point);
-      while (end <= start) {
-        end += TWO_PI;
-      }
-      next.constraints = surviving(next, id, []);
-      Object.assign(entity, { kind: "arc", a0: start, a1: end });
-      tie(next, "point_on", { a: `${id}.p0`, b: to.cutter });
-      tie(next, "point_on", { a: `${id}.p1`, b: from.cutter });
-      return { sketch: next, ids: [id] };
-    }
-
-    if (before && after) {
-      // Split: this id keeps the part up to `before`, a new shape takes the part from `after`.
-      const secondId = model().nextId(next);
-      const second = { id: secondId, kind: target.kind };
-      if (target.construction) {
-        second.construction = true;
-      }
-      if (target.kind === "line") {
-        Object.assign(second, { p0: after.point, p1: [...target.p1] });
-      } else {
-        Object.assign(second, {
-          c: [...target.c],
-          r: target.r,
-          a0: angleAt(target.c, after.point),
-          a1: target.a1,
-        });
-      }
-      if (target.kind === "arc") {
-        while (second.a1 <= second.a0) {
-          second.a1 += TWO_PI;
-        }
-      }
-      const oldEnd = `${id}.p1`;
-      const carried = next.constraints.filter((constraint) => mentionsPoint(constraint, oldEnd));
-      const copies = next.constraints.filter(
-        (constraint) =>
-          KEEPS[target.kind].includes(constraint.kind) &&
-          ["a", "b", "e"].some((key) => constraint[key] === id) &&
-          target.kind === "line",
-      );
-      next.constraints = surviving(next, id, [oldEnd]);
-      if (target.kind === "line") {
-        entity.p1 = before.point;
-      } else {
-        entity.a1 = target.a0 + before.at;
-      }
-      next.entities.push(second);
-      for (const constraint of carried) {
-        const relocated = { ...constraint, id: model().nextConstraintId(next) };
-        for (const key of ["a", "b", "e"]) {
-          if (relocated[key] === oldEnd) {
-            relocated[key] = `${secondId}.p1`;
-          }
-        }
-        // A dimension or a level that read both ends of the shape does not carry over.
-        const ownRefs = ["a", "b", "e"].filter(
-          (key) => constraint[key] && idOf(constraint[key]) === id,
-        ).length;
-        if (ownRefs < 2) {
-          next.constraints.push(relocated);
-        }
-      }
-      for (const constraint of copies) {
-        const duplicate = { ...constraint, id: model().nextConstraintId(next) };
-        for (const key of ["a", "b", "e"]) {
-          if (duplicate[key] === id) {
-            duplicate[key] = secondId;
-          }
-        }
-        next.constraints.push(duplicate);
-      }
-      if (target.kind === "arc") {
-        tie(next, "coincident", { a: `${id}.c`, b: `${secondId}.c` });
-        tie(next, "equal", { a: id, b: secondId });
-      }
-      tie(next, "point_on", { a: `${id}.p1`, b: before.cutter });
-      tie(next, "point_on", { a: `${secondId}.p0`, b: after.cutter });
-      return { sketch: next, ids: [id, secondId] };
-    }
-    if (!(before || after)) {
-      fail("Nothing to trim there");
-    }
-    // One end is cut back to a crossing: `after` cuts the start, `before` cuts the end.
     const end = after ? "p0" : "p1";
     const cut = after || before;
     next.constraints = surviving(next, id, [`${id}.${end}`]);
     if (target.kind === "line") {
       entity[end] = cut.point;
     } else if (end === "p0") {
-      entity.a0 = angleAt(target.c, cut.point);
-      entity.a1 = target.a1;
-      while (entity.a1 <= entity.a0) {
-        entity.a1 += TWO_PI;
-      }
+      startArcAt(entity, target, cut.point);
     } else {
       entity.a1 = target.a0 + cut.at;
     }
     tie(next, "point_on", { a: `${id}.${end}`, b: cut.cutter });
     return { sketch: next, ids: [id] };
+  }
+
+  /// Split: this id keeps the part up to `before`, a new shape takes the part from `after`.
+  function splitAt(next, target, before, after) {
+    const { id } = target;
+    const secondId = model().nextId(next);
+    const second = secondPiece(target, after, secondId);
+    const oldEnd = `${id}.p1`;
+    const carried = next.constraints.filter((constraint) => mentionsPoint(constraint, oldEnd));
+    const copies = next.constraints.filter(
+      (constraint) =>
+        target.kind === "line" &&
+        KEEPS.line.includes(constraint.kind) &&
+        ["a", "b", "e"].some((key) => constraint[key] === id),
+    );
+    next.constraints = surviving(next, id, [oldEnd]);
+    const entity = entityOf(next, id);
+    if (target.kind === "line") {
+      entity.p1 = before.point;
+    } else {
+      entity.a1 = target.a0 + before.at;
+    }
+    next.entities.push(second);
+    for (const constraint of carried) {
+      // A dimension or a level that read both ends of the shape does not carry over.
+      const ownRefs = ["a", "b", "e"].filter(
+        (key) => constraint[key] && idOf(constraint[key]) === id,
+      ).length;
+      if (ownRefs < 2) {
+        next.constraints.push(renamed(next, constraint, oldEnd, `${secondId}.p1`));
+      }
+    }
+    for (const constraint of copies) {
+      next.constraints.push(renamed(next, constraint, id, secondId));
+    }
+    if (target.kind === "arc") {
+      tie(next, "coincident", { a: `${id}.c`, b: `${secondId}.c` });
+      tie(next, "equal", { a: id, b: secondId });
+    }
+    tie(next, "point_on", { a: `${id}.p1`, b: before.cutter });
+    tie(next, "point_on", { a: `${secondId}.p0`, b: after.cutter });
+    return { sketch: next, ids: [id, secondId] };
+  }
+
+  /// The far piece of a split shape, from the crossing `after` to its old end.
+  function secondPiece(target, after, secondId) {
+    const second = { id: secondId, kind: target.kind };
+    if (target.construction) {
+      second.construction = true;
+    }
+    if (target.kind === "line") {
+      return Object.assign(second, { p0: after.point, p1: [...target.p1] });
+    }
+    Object.assign(second, {
+      c: [...target.c],
+      r: target.r,
+      a0: angleAt(target.c, after.point),
+      a1: target.a1,
+    });
+    while (second.a1 <= second.a0) {
+      second.a1 += TWO_PI;
+    }
+    return second;
+  }
+
+  /// A copy of `constraint` with a new id, naming `to` where it named `from`.
+  function renamed(sketch, constraint, from, to) {
+    const result = { ...constraint, id: model().nextConstraintId(sketch) };
+    for (const key of ["a", "b", "e"]) {
+      if (result[key] === from) {
+        result[key] = to;
+      }
+    }
+    return result;
   }
 
   // --- Extend -------------------------------------------------------------------
@@ -357,52 +397,58 @@
     }
     const ends = ["p0", "p1"].map((name) => pointOf(sketch, `${id}.${name}`));
     const end = distance(uv, ends[0]) <= distance(uv, ends[1]) ? "p0" : "p1";
-    const best = { gap: Number.POSITIVE_INFINITY, point: null, cutter: null, angle: 0 };
-    for (const other of sketch.entities) {
-      if (other.id === id) {
-        continue;
-      }
-      for (const point of intersections(sketch, target, other, true)) {
-        let gap;
-        if (target.kind === "line") {
-          const t = parameterOnLine(target, point);
-          const length = distance(target.p0, target.p1);
-          gap = (end === "p1" ? t - 1 : -t) * length;
-        } else {
-          const angle = angleAt(target.c, point);
-          gap = (end === "p1" ? sweep(target.a1, angle) : sweep(angle, target.a0)) * target.r;
-          // Past the far end of the arc is the arc itself, not an extension.
-          if (gap > (TWO_PI - arcSpan(target)) * target.r - EPS) {
-            gap = Number.POSITIVE_INFINITY;
-          }
-        }
-        if (gap > EPS && gap < best.gap) {
-          Object.assign(best, { gap, point, cutter: other.id });
-        }
-      }
-    }
-    if (!best.point) {
+    const best = firstInWay(sketch, target, end);
+    if (!best) {
       fail("Nothing in the way: there is no shape for it to reach");
     }
     const next = copy(sketch);
-    const entity = entityOf(next, id);
     next.constraints = surviving(next, id, [`${id}.${end}`]);
+    moveEnd(entityOf(next, id), target, end, best.point);
+    tie(next, "point_on", { a: `${id}.${end}`, b: best.cutter });
+    return { sketch: next, id, end };
+  }
+
+  /// Moves the end `end` of `entity`, a copy of `target`, out to `point`.
+  function moveEnd(entity, target, end, point) {
     if (target.kind === "line") {
-      entity[end] = best.point;
+      entity[end] = point;
     } else if (end === "p0") {
-      entity.a0 = angleAt(target.c, best.point);
-      entity.a1 = target.a1;
-      while (entity.a1 <= entity.a0) {
-        entity.a1 += TWO_PI;
-      }
+      startArcAt(entity, target, point);
     } else {
-      entity.a1 = angleAt(target.c, best.point);
+      entity.a1 = angleAt(target.c, point);
       while (entity.a1 <= entity.a0) {
         entity.a1 += TWO_PI;
       }
     }
-    tie(next, "point_on", { a: `${id}.${end}`, b: best.cutter });
-    return { sketch: next, id, end };
+  }
+
+  /// The nearest crossing past the end `end` of `target`: {gap, point, cutter},
+  /// or null when there is none.
+  function firstInWay(sketch, target, end) {
+    const reached = sketch.entities
+      .filter((item) => item.id !== target.id)
+      .flatMap((other) =>
+        intersections(sketch, target, other, true).map((point) => ({
+          gap: reachTo(target, end, point),
+          point,
+          cutter: other.id,
+        })),
+      )
+      .filter((hit) => hit.gap > EPS && hit.gap < Number.POSITIVE_INFINITY);
+    // The first of equal gaps wins, as it did in a scan with a strict "<".
+    return reached.reduce((best, hit) => (best && best.gap <= hit.gap ? best : hit), null);
+  }
+
+  /// How far the end `end` of `target` has to grow to reach `point`.
+  function reachTo(target, end, point) {
+    if (target.kind === "line") {
+      const t = parameterOnLine(target, point);
+      return (end === "p1" ? t - 1 : -t) * distance(target.p0, target.p1);
+    }
+    const angle = angleAt(target.c, point);
+    const gap = (end === "p1" ? sweep(target.a1, angle) : sweep(angle, target.a0)) * target.r;
+    // Past the far end of the arc is the arc itself, not an extension.
+    return gap > (TWO_PI - arcSpan(target)) * target.r - EPS ? Number.POSITIVE_INFINITY : gap;
   }
 
   // --- Offset -------------------------------------------------------------------
@@ -439,16 +485,16 @@
       let at = from;
       for (;;) {
         const joined = candidates.filter(
-          (entity) => !used.has(entity.id) && endsOf(entity).some((end) => distance(end, at) < EPS),
+          (item) => !used.has(item.id) && endsOf(item).some((end) => distance(end, at) < EPS),
         );
         if (joined.length !== 1) {
           return links;
         }
-        const entity = joined[0];
-        const [first, last] = endsOf(entity);
+        const [link] = joined;
+        const [first, last] = endsOf(link);
         const reversed = distance(last, at) < EPS && distance(first, at) >= EPS;
-        used.add(entity.id);
-        links.push({ id: entity.id, reversed });
+        used.add(link.id);
+        links.push({ id: link.id, reversed });
         at = reversed ? first : last;
       }
     };
@@ -474,14 +520,12 @@
   /// (inside an arc or a circle), -1 for the right. 0 when it is on the shape.
   function sideOf(sketch, startId, uv) {
     const entity = entityOf(sketch, startId);
-    if (entity.kind === "line") {
-      const side =
-        (entity.p1[0] - entity.p0[0]) * (uv[1] - entity.p0[1]) -
-        (entity.p1[1] - entity.p0[1]) * (uv[0] - entity.p0[0]);
-      return Math.abs(side) < 1e-12 ? 0 : Math.sign(side);
-    }
-    const gap = distance(uv, entity.c) - entity.r;
-    return Math.abs(gap) < 1e-12 ? 0 : gap < 0 ? 1 : -1;
+    const side =
+      entity.kind === "line"
+        ? (entity.p1[0] - entity.p0[0]) * (uv[1] - entity.p0[1]) -
+          (entity.p1[1] - entity.p0[1]) * (uv[0] - entity.p0[0])
+        : entity.r - distance(uv, entity.c);
+    return Math.abs(side) < 1e-12 ? 0 : Math.sign(side);
   }
 
   /// A copy of the chain through `startId`, moved `amount` to the left of its walk
@@ -494,134 +538,137 @@
       fail("The offset must not be zero");
     }
     const { links, closed } = chainOf(sketch, startId);
-    const oriented = links.map((link) => {
+    const pieces = links.map((link) => {
       const entity = entityOf(sketch, link.id);
       const [first, last] = endsOf(entity);
-      return {
+      const piece = {
         link,
         entity,
         entry: link.reversed ? last : first,
         exit: link.reversed ? first : last,
+        curve: offsetCurve(entity, link, amount),
+      };
+      piece.naturalEntry = naturalEnd(piece, "entry");
+      piece.naturalExit = naturalEnd(piece, "exit");
+      return piece;
+    });
+    const count = pieces.length;
+    const joints = [];
+    for (let index = 0; index < (closed ? count : count - 1); index += 1) {
+      joints[index] = cornerOf(pieces[index], pieces[(index + 1) % count], amount);
+    }
+    const next = copy(sketch);
+    const created = pieces.map((piece, index) => {
+      const open = !closed;
+      const entry = open && index === 0 ? piece.naturalEntry : joints[(index - 1 + count) % count];
+      const exit = open && index === count - 1 ? piece.naturalExit : joints[index];
+      const made = offsetEntity(piece, model().nextId(next), entry, exit);
+      next.entities.push(made.fresh);
+      return {
+        id: made.fresh.id,
+        inName: made.inName,
+        outName: made.outName,
+        from: piece.entity.id,
       };
     });
-    // The curve each shape moves to: {kind: "line", a, b} or {kind: "circle", c, r}.
-    const curves = oriented.map(({ entity, link }) => {
-      if (entity.kind === "line") {
-        const [a, b] = link.reversed ? [entity.p1, entity.p0] : [entity.p0, entity.p1];
-        const length = distance(a, b);
-        if (length < EPS) {
-          fail("A line with no length cannot be offset");
-        }
-        const normal = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
-        return {
-          kind: "line",
-          a: [a[0] + normal[0] * amount, a[1] + normal[1] * amount],
-          b: [b[0] + normal[0] * amount, b[1] + normal[1] * amount],
-        };
-      }
-      // Walked counter-clockwise the centre is on the left, so a left move shrinks the radius.
-      const r = entity.r + (link.reversed ? amount : -amount);
-      if (r < EPS) {
-        fail("The offset is bigger than the radius of an arc in it");
-      }
-      return { kind: "circle", c: [...entity.c], r };
-    });
-    const asEntity = (curve, id) =>
-      curve.kind === "line"
-        ? { id, kind: "line", p0: curve.a, p1: curve.b }
-        : { id, kind: "circle", c: curve.c, r: curve.r };
-    // Natural end of each moved curve, where a corner has no partner or the curves only touch.
-    const naturalExit = (index) => {
-      if (!oriented[index].exit) {
-        return null;
-      }
-      const curve = curves[index];
-      return curve.kind === "line"
-        ? curve.b
-        : onCircle(curve.c, curve.r, angleAt(oriented[index].entity.c, oriented[index].exit));
-    };
-    const naturalEntry = (index) => {
-      if (!oriented[index].entry) {
-        return null;
-      }
-      const curve = curves[index];
-      return curve.kind === "line"
-        ? curve.a
-        : onCircle(curve.c, curve.r, angleAt(oriented[index].entity.c, oriented[index].entry));
-    };
-    const corner = (index) => {
-      const next = (index + 1) % curves.length;
-      const [first, second] = [curves[index], curves[next]];
-      const guess = [
-        (naturalExit(index)[0] + naturalEntry(next)[0]) / 2,
-        (naturalExit(index)[1] + naturalEntry(next)[1]) / 2,
-      ];
-      if (first.kind === "line" && second.kind === "line") {
-        return lineInfinite(first, second) || guess;
-      }
-      // The endless line goes first, so it is not cut to its length.
-      const [line, other] =
-        first.kind === "line" || second.kind !== "line" ? [first, second] : [second, first];
-      let best = null;
-      for (const point of intersections(
-        { entities: [] },
-        asEntity(line, "x"),
-        asEntity(other, "y"),
-        true,
-      )) {
-        if (!best || distance(point, guess) < distance(best, guess)) {
-          best = point;
-        }
-      }
-      // Two curves that only touch, as a line and the arc it is tangent to do, have no crossing to find.
-      return best && distance(best, guess) < Math.abs(amount) * 3 + EPS ? best : guess;
-    };
+    tieOffsets(next, sketch, created, closed);
+    return { sketch: next, ids: created.map((item) => item.id) };
+  }
 
-    const joints = [];
-    const count = curves.length;
-    for (let index = 0; index < (closed ? count : count - 1); index++) {
-      joints[index] = corner(index);
+  /// The curve a shape moves to: {kind: "line", a, b} or {kind: "circle", c, r}.
+  function offsetCurve(entity, link, amount) {
+    if (entity.kind === "line") {
+      const [a, b] = link.reversed ? [entity.p1, entity.p0] : [entity.p0, entity.p1];
+      const length = distance(a, b);
+      if (length < EPS) {
+        fail("A line with no length cannot be offset");
+      }
+      const normal = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
+      return {
+        kind: "line",
+        a: [a[0] + normal[0] * amount, a[1] + normal[1] * amount],
+        b: [b[0] + normal[0] * amount, b[1] + normal[1] * amount],
+      };
     }
-    const entryPoint = (index) =>
-      index === 0 && !closed ? naturalEntry(0) : joints[(index - 1 + count) % count];
-    const exitPoint = (index) =>
-      index === count - 1 && !closed ? naturalExit(index) : joints[index];
+    // Walked counter-clockwise the centre is on the left, so a left move shrinks the radius.
+    const r = entity.r + (link.reversed ? amount : -amount);
+    if (r < EPS) {
+      fail("The offset is bigger than the radius of an arc in it");
+    }
+    return { kind: "circle", c: [...entity.c], r };
+  }
 
-    const next = copy(sketch);
-    const created = [];
-    oriented.forEach(({ entity, link }, index) => {
-      const id = model().nextId(next);
-      const curve = curves[index];
-      const fresh = { id, kind: entity.kind };
-      if (entity.construction) {
-        fresh.construction = true;
-      }
-      const entry = entity.kind === "circle" ? null : entryPoint(index);
-      const exit = entity.kind === "circle" ? null : exitPoint(index);
-      let inName = "p0";
-      let outName = "p1";
-      if (entity.kind === "line") {
-        Object.assign(fresh, { p0: entry, p1: exit });
-      } else if (entity.kind === "circle") {
-        Object.assign(fresh, { c: curve.c, r: curve.r });
-      } else {
-        const [a, b] = [angleAt(curve.c, entry), angleAt(curve.c, exit)];
-        // Walked clockwise, the stored (counter-clockwise) arc starts at the exit.
-        if (link.reversed) {
-          Object.assign(fresh, { c: curve.c, r: curve.r, a0: b, a1: a }),
-            (inName = "p1"),
-            (outName = "p0");
-        } else {
-          Object.assign(fresh, { c: curve.c, r: curve.r, a0: a, a1: b });
-        }
-        while (fresh.a1 <= fresh.a0) {
-          fresh.a1 += TWO_PI;
-        }
-      }
-      next.entities.push(fresh);
-      created.push({ id, inName, outName, from: entity.id });
-    });
-    created.forEach((item, index) => {
+  /// The natural end ("entry" or "exit") of a moved curve, where a corner has
+  /// no partner or the curves only touch. Null for a circle.
+  function naturalEnd(piece, which) {
+    const original = piece[which];
+    if (!original) {
+      return null;
+    }
+    const { curve } = piece;
+    if (curve.kind === "line") {
+      return which === "entry" ? curve.a : curve.b;
+    }
+    return onCircle(curve.c, curve.r, angleAt(piece.entity.c, original));
+  }
+
+  const asEntity = (curve, id) =>
+    curve.kind === "line"
+      ? { id, kind: "line", p0: curve.a, p1: curve.b }
+      : { id, kind: "circle", c: curve.c, r: curve.r };
+
+  /// Where the moved curves of `piece` and the one after it meet.
+  function cornerOf(piece, following, amount) {
+    const [first, second] = [piece.curve, following.curve];
+    const guess = [
+      (piece.naturalExit[0] + following.naturalEntry[0]) / 2,
+      (piece.naturalExit[1] + following.naturalEntry[1]) / 2,
+    ];
+    if (first.kind === "line" && second.kind === "line") {
+      return lineInfinite(first, second) || guess;
+    }
+    // The endless line goes first, so it is not cut to its length.
+    const [line, other] =
+      first.kind === "line" || second.kind !== "line" ? [first, second] : [second, first];
+    const best = intersections({ entities: [] }, asEntity(line, "x"), asEntity(other, "y"), true)
+      // The first of equal distances wins, as it did in a scan with a strict "<".
+      .reduce(
+        (found, point) =>
+          found && distance(found, guess) <= distance(point, guess) ? found : point,
+        null,
+      );
+    // Two curves that only touch, as a line and the arc it is tangent to do, have no crossing to find.
+    return best && distance(best, guess) < Math.abs(amount) * 3 + EPS ? best : guess;
+  }
+
+  /// The moved copy of one piece, from `entry` to `exit`: {fresh, inName, outName},
+  /// the names of its ends where the walk enters and leaves it.
+  function offsetEntity({ entity, link, curve }, id, entry, exit) {
+    const fresh = { id, kind: entity.kind };
+    if (entity.construction) {
+      fresh.construction = true;
+    }
+    if (entity.kind === "line") {
+      return { fresh: Object.assign(fresh, { p0: entry, p1: exit }), inName: "p0", outName: "p1" };
+    }
+    Object.assign(fresh, { c: curve.c, r: curve.r });
+    if (entity.kind === "circle") {
+      return { fresh, inName: "p0", outName: "p1" };
+    }
+    const [a, b] = [angleAt(curve.c, entry), angleAt(curve.c, exit)];
+    // Walked clockwise, the stored (counter-clockwise) arc starts at the exit.
+    Object.assign(fresh, link.reversed ? { a0: b, a1: a } : { a0: a, a1: b });
+    while (fresh.a1 <= fresh.a0) {
+      fresh.a1 += TWO_PI;
+    }
+    return link.reversed
+      ? { fresh, inName: "p1", outName: "p0" }
+      : { fresh, inName: "p0", outName: "p1" };
+  }
+
+  /// Ties each copy to its original, and joins neighbouring copies.
+  function tieOffsets(next, sketch, created, closed) {
+    for (const [index, item] of created.entries()) {
       const entity = entityOf(next, item.id);
       if (entity.kind === "line") {
         tie(next, "parallel", { a: item.from, b: item.id });
@@ -630,24 +677,26 @@
         tie(next, "radius", { e: item.id, value: Math.round(entity.r * 1e6) / 1e6 });
       }
       const following = created[index + 1] || (closed ? created[0] : null);
-      if (!following || created.length === 1) {
-        return;
+      if (following && created.length > 1) {
+        joinOffsets(next, sketch, item, following);
       }
-      tie(next, "coincident", {
-        a: `${item.id}.${item.outName}`,
-        b: `${following.id}.${following.inName}`,
-      });
-      // A smooth join stays smooth.
-      const smooth = sketch.constraints.some(
-        (constraint) =>
-          constraint.kind === "tangent" &&
-          [item.from, following.from].every((id) => [constraint.a, constraint.b].includes(id)),
-      );
-      if (smooth) {
-        tie(next, "tangent", { a: item.id, b: following.id });
-      }
+    }
+  }
+
+  function joinOffsets(next, sketch, item, following) {
+    tie(next, "coincident", {
+      a: `${item.id}.${item.outName}`,
+      b: `${following.id}.${following.inName}`,
     });
-    return { sketch: next, ids: created.map((item) => item.id) };
+    // A smooth join stays smooth.
+    const smooth = sketch.constraints.some(
+      (constraint) =>
+        constraint.kind === "tangent" &&
+        [item.from, following.from].every((id) => [constraint.a, constraint.b].includes(id)),
+    );
+    if (smooth) {
+      tie(next, "tangent", { a: item.id, b: following.id });
+    }
   }
 
   /// Where two endless lines {a, b} meet, or null when they are parallel.

@@ -18,8 +18,8 @@ test("a label sits a leader length out from its anchor, away from the centre", (
 test("labels whose anchors share a point end up apart", () => {
   const anchors = ["a", "b", "c", "d"].map((id) => ({ id, x: 300, y: 300, width: 60, height: 16 }));
   const labels = layoutLabels(anchors, view);
-  for (let i = 0; i < labels.length; i++) {
-    for (let j = i + 1; j < labels.length; j++) {
+  for (let i = 0; i < labels.length; i += 1) {
+    for (let j = i + 1; j < labels.length; j += 1) {
       assert.ok(!overlaps(labels[i], labels[j]), `${labels[i].id} overlaps ${labels[j].id}`);
     }
   }
@@ -77,8 +77,8 @@ test("labels crowded against the edge of the view still end up apart", () => {
       `${label.id} is off the view`,
     );
   }
-  for (let i = 0; i < labels.length; i++) {
-    for (let j = i + 1; j < labels.length; j++) {
+  for (let i = 0; i < labels.length; i += 1) {
+    for (let j = i + 1; j < labels.length; j += 1) {
       assert.ok(!overlaps(labels[i], labels[j]), `${labels[i].id} overlaps ${labels[j].id}`);
     }
   }

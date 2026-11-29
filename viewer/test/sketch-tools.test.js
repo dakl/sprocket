@@ -107,7 +107,7 @@ test("trim turns a circle crossed twice into the arc that is left", () => {
 });
 
 test("trim shortens an arc and splits it in the middle", () => {
-  let sketch = model.addArc(model.emptySketch(), [10, 0], [-10, 0], [0, 10]).sketch; // the upper half circle
+  let { sketch } = model.addArc(model.emptySketch(), [10, 0], [-10, 0], [0, 10]); // the upper half circle
   sketch = line(sketch, [-5, -1], [-5, 20]);
   sketch = line(sketch, [5, -1], [5, 20]);
   const middle = tools.trimEntity(sketch, "e1", [0, 10]);
@@ -170,12 +170,13 @@ test("extend runs a line on to the first shape in its way, and drops the joint a
 });
 
 test("extend runs an arc along its circle to a line, not back into itself", () => {
-  let sketch = model.addArc(
+  // A quarter circle.
+  let { sketch } = model.addArc(
     model.emptySketch(),
     [10, 0],
     [0, 10],
     [Math.SQRT1_2 * 10, Math.SQRT1_2 * 10],
-  ).sketch; // a quarter circle
+  );
   sketch = line(sketch, [-20, 5], [20, 5]); // crosses the circle at x = +-8.66
   const longer = tools.extendEntity(sketch, "e1", [0, 10]);
   const arc = byId(longer.sketch, "e1");
@@ -192,10 +193,10 @@ test("offset of a rectangle outward is a bigger rectangle that solves", () => {
   // Rectangle lines walk counter-clockwise, so the left of e1 (the bottom edge) is inside.
   const inside = tools.offsetChain(sketch, "e1", 3);
   assert.equal(inside.ids.length, 4);
-  const box = (result) => {
-    const points = result.ids.flatMap((id) => [
-      byId(result.sketch, id).p0,
-      byId(result.sketch, id).p1,
+  const box = (offset) => {
+    const points = offset.ids.flatMap((id) => [
+      byId(offset.sketch, id).p0,
+      byId(offset.sketch, id).p1,
     ]);
     return [
       Math.min(...points.map((p) => p[0])),

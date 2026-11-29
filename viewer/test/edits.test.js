@@ -262,7 +262,6 @@ test("set_parameter refuses an empty value and a name that is not an identifier"
 });
 
 test("a construct feature can be the first feature, and a later extrude does not build on it", () => {
-  const { editsFor } = require("../edits.js");
   const plane = { type: "plane", plane: "XY", offset: 5 };
   const [insert] = editsFor(
     { features: [], rollbackIndex: 0 },

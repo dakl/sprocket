@@ -56,6 +56,29 @@ async function commit(page, count) {
   await expect(page.locator("#modify-panel")).toBeHidden();
 }
 
+/// Starts a sketch on the plane feature f1, draws a 10 x 6 rectangle and finishes it.
+async function rectangleOnPlaneF1(page) {
+  await page.locator("#tool-sketch").click();
+  await page.locator('#sketch-plane-panel button[data-construct="f1"]').click();
+  await page.waitForFunction(() => globalThis.__tcad.sketch.active);
+  await cameraStill(page);
+  await page.locator('#sketch-draw-panel [data-tool="rectangle"]').click();
+  for (const uv of [
+    [0, 0],
+    [10, 6],
+  ]) {
+    const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
+    await page.mouse.click(point.x, point.y);
+  }
+  await expect
+    .poll(async () => (await page.evaluate(() => globalThis.__tcad.sketch)).entities.length)
+    .toBe(4);
+  await page.locator("#sketch-finish").click();
+  await page.waitForFunction(
+    () => !globalThis.__tcad.sketch.active && globalThis.__tcad.timeline.length === 2,
+  );
+}
+
 test("Offset plane adds a plane feature, draws it, and a sketch can start on it", async ({
   page,
   request,
@@ -91,25 +114,7 @@ test("Offset plane adds a plane feature, draws it, and a sketch can start on it"
   await page.screenshot({ path: info.outputPath("offset-plane.png") });
 
   // A sketch on the plane feature: its button is in the plane panel.
-  await page.locator("#tool-sketch").click();
-  await page.locator('#sketch-plane-panel button[data-construct="f1"]').click();
-  await page.waitForFunction(() => globalThis.__tcad.sketch.active);
-  await cameraStill(page);
-  await page.locator('#sketch-draw-panel [data-tool="rectangle"]').click();
-  for (const uv of [
-    [0, 0],
-    [10, 6],
-  ]) {
-    const point = await page.evaluate((target) => globalThis.__tcad.sketchPoint(target), uv);
-    await page.mouse.click(point.x, point.y);
-  }
-  await expect
-    .poll(async () => (await page.evaluate(() => globalThis.__tcad.sketch)).entities.length)
-    .toBe(4);
-  await page.locator("#sketch-finish").click();
-  await page.waitForFunction(
-    () => !globalThis.__tcad.sketch.active && globalThis.__tcad.timeline.length === 2,
-  );
+  await rectangleOnPlaneF1(page);
   expect((await features(request))[1].plane).toEqual({ construct: "f1" });
   // The engine puts the sketch where the plane is.
   const landed = (await rpc(request, "resolve_plane", { plane: { construct: "f1" } })).plane;

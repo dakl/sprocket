@@ -349,6 +349,28 @@ const TOP = {
   expected_count: 1,
 };
 
+/// Another client colours, hides and shows the body f2; the bodies list follows each step.
+async function bodyChangesShowLive(page, request) {
+  await rpc(request, "set_body", { id: "f2", color: "#123456", author: "agent:test" });
+  await page.waitForFunction(
+    () => globalThis.__tcad.bodies[0] && globalThis.__tcad.bodies[0].color === "#123456",
+  );
+  await expect(page.locator(".browser-swatch").first()).toHaveValue("#123456");
+  await rpc(request, "set_visibility", { id: "f2", visible: false });
+  await page.waitForFunction(() => globalThis.__tcad.bodies[0].visible === false);
+  await rpc(request, "set_visibility", { id: "f2", visible: true });
+  await page.waitForFunction(() => globalThis.__tcad.bodies[0].visible !== false);
+}
+
+/// The camera is where `camera` says it was.
+async function expectCameraAt(page, camera) {
+  const after = await page.evaluate(() => globalThis.__tcad.camera);
+  const before = [...camera.position, ...camera.target];
+  for (const [k, value] of [...after.position, ...after.target].entries()) {
+    expect(value).toBeCloseTo(before[k], 6);
+  }
+}
+
 test("a second client's edits update the open page live, keeping camera and selection", async ({
   page,
   request,
@@ -386,15 +408,7 @@ test("a second client's edits update the open page live, keeping camera and sele
   await expect(chip(page, "f2")).toHaveClass(TIMELINE_CHIP_CHANGED);
 
   // Body colour and visibility, in the bodies list.
-  await rpc(request, "set_body", { id: "f2", color: "#123456", author: "agent:test" });
-  await page.waitForFunction(
-    () => globalThis.__tcad.bodies[0] && globalThis.__tcad.bodies[0].color === "#123456",
-  );
-  await expect(page.locator(".browser-swatch").first()).toHaveValue("#123456");
-  await rpc(request, "set_visibility", { id: "f2", visible: false });
-  await page.waitForFunction(() => globalThis.__tcad.bodies[0].visible === false);
-  await rpc(request, "set_visibility", { id: "f2", visible: true });
-  await page.waitForFunction(() => globalThis.__tcad.bodies[0].visible !== false);
+  await bodyChangesShowLive(page, request);
 
   // A parameter change.
   await rpc(request, "set_parameter", { name: "h", value: 9, author: "agent:test" });
@@ -404,11 +418,7 @@ test("a second client's edits update the open page live, keeping camera and sele
   // All of it without a page load, and the camera never moved.
   await settled(page);
   expect(await page.evaluate(() => globalThis.__sameLoad)).toBe(true);
-  const after = await page.evaluate(() => globalThis.__tcad.camera);
-  const before = [...camera.position, ...camera.target];
-  for (const [k, value] of [...after.position, ...after.target].entries()) {
-    expect(value).toBeCloseTo(before[k], 6);
-  }
+  await expectCameraAt(page, camera);
   await rpc(request, "set_appearances", { appearances: [] });
   await rpc(request, "set_body", { id: "f2", color: null });
 });
@@ -460,6 +470,26 @@ test("an edit that races a rewrite on disk is a conflict the person settles", as
 
 // --- Colour picker and right-click menu ----------------------------------------
 
+/// Drags with the right button from `point`, 40 px across and 30 down.
+async function rightDrag(page, point) {
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(point.x + 40, point.y + 30, { steps: 5 });
+  await page.mouse.up({ button: "right" });
+}
+
+/// Right-clicks the face `face` where the viewer draws it now.
+async function rightClickFace(page, face) {
+  const point = await page.evaluate(
+    (index) => globalThis.__tcad.screenPointOf({ face: index }),
+    face,
+  );
+  await page.mouse.click(point.x, point.y, { button: "right" });
+}
+
+const appearanceColours = async (request) =>
+  (await rpc(request, "get_document")).appearances.map((entry) => entry.color);
+
 test("right-click a face, pick a colour: the face is coloured in the document and on screen", async ({
   page,
   request,
@@ -471,15 +501,11 @@ test("right-click a face, pick a colour: the face is coloured in the document an
   const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
 
   // A right-drag pans and opens nothing.
-  await page.mouse.move(point.x, point.y);
-  await page.mouse.down({ button: "right" });
-  await page.mouse.move(point.x + 40, point.y + 30, { steps: 5 });
-  await page.mouse.up({ button: "right" });
+  await rightDrag(page, point);
   expect(await page.evaluate(() => globalThis.__tcad.contextMenu)).toBe(null);
   await settled(page);
 
-  const again = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
-  await page.mouse.click(again.x, again.y, { button: "right" });
+  await rightClickFace(page, top);
   await expect
     .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
     .toEqual(["Colour…", "Body colour…", "Hide body", "Draw body as ghost"]);
@@ -487,9 +513,7 @@ test("right-click a face, pick a colour: the face is coloured in the document an
   await expect(page.locator("#colour-popover")).toBeVisible();
   await page.locator('#colour-popover .palette .swatch[data-hex="#2f9e44"]').click();
 
-  await expect
-    .poll(async () => (await rpc(request, "get_document")).appearances.map((entry) => entry.color))
-    .toEqual(["#2f9e44"]);
+  await expect.poll(() => appearanceColours(request)).toEqual(["#2f9e44"]);
   await page.waitForFunction((face) => globalThis.__tcad.faceColour(face) === "#2f9e44", top);
   // Only that face: the box the engine gave picks it out alone.
   const coloured = await page.evaluate(
@@ -499,8 +523,7 @@ test("right-click a face, pick a colour: the face is coloured in the document an
   expect(coloured.filter((hex) => hex === "#2f9e44")).toHaveLength(1);
 
   // The hex box, and the recent list remembers the green.
-  const point2 = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
-  await page.mouse.click(point2.x, point2.y, { button: "right" });
+  await rightClickFace(page, top);
   await expect
     .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
     .toContain("Clear face colour");
@@ -508,21 +531,16 @@ test("right-click a face, pick a colour: the face is coloured in the document an
   await expect(page.locator('#colour-popover .recent .swatch[data-hex="#2f9e44"]')).toHaveCount(1);
   await page.locator("#colour-hex").fill("#d4af37");
   await page.locator("#colour-hex").press("Enter");
-  await expect
-    .poll(async () => (await rpc(request, "get_document")).appearances.map((entry) => entry.color))
-    .toEqual(["#d4af37"]);
+  await expect.poll(() => appearanceColours(request)).toEqual(["#d4af37"]);
 
   // Undo puts the green back: it is an ordinary edit.
   await page.mouse.click(640, 790);
   await page.keyboard.press("Meta+z");
-  await expect
-    .poll(async () => (await rpc(request, "get_document")).appearances.map((entry) => entry.color))
-    .toEqual(["#2f9e44"]);
+  await expect.poll(() => appearanceColours(request)).toEqual(["#2f9e44"]);
 
   // Clear.
   await settled(page);
-  const point3 = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
-  await page.mouse.click(point3.x, point3.y, { button: "right" });
+  await rightClickFace(page, top);
   await page.getByRole("menuitem", { name: "Clear face colour" }).click();
   await expect.poll(async () => (await rpc(request, "get_document")).appearances).toEqual([]);
 });
@@ -1026,6 +1044,23 @@ test("shell: the picked face is left open, and with none the part becomes a clos
   await undoOnce(page);
 });
 
+/// Fills each modify field in `values` and waits for a good preview that uses them all.
+async function fillUntilPreviewed(page, values) {
+  for (const [name, value] of Object.entries(values)) {
+    await page.locator(`#modify-${name}`).fill(String(value));
+  }
+  await page.waitForFunction(
+    (wanted) => {
+      const { feature, ok } = globalThis.__tcad.modifying;
+      return (
+        ok && feature && Object.entries(wanted).every(([name, value]) => feature[name] === value)
+      );
+    },
+    values,
+    SLOW,
+  );
+}
+
 test("hole: a picked face, diameter and depth, then a counterbore", async ({ page, request }) => {
   await clickTopFace(page, request);
   await expect(page.locator("#tool-hole")).toBeEnabled();
@@ -1033,17 +1068,7 @@ test("hole: a picked face, diameter and depth, then a counterbore", async ({ pag
   await expect(page.locator("#modify-panel")).toBeVisible();
   await expect(page.locator("#modify-head_diameter")).toHaveCount(0);
   await previewReady(page);
-  await page.locator("#modify-diameter").fill("6");
-  await page.locator("#modify-depth").fill("4");
-  await page.waitForFunction(
-    () =>
-      globalThis.__tcad.modifying.feature &&
-      globalThis.__tcad.modifying.feature.diameter === 6 &&
-      globalThis.__tcad.modifying.feature.depth === 4 &&
-      globalThis.__tcad.modifying.ok,
-    null,
-    SLOW,
-  );
+  await fillUntilPreviewed(page, { diameter: 6, depth: 4 });
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 3, null, SLOW);
   await settled(page);
@@ -1057,19 +1082,7 @@ test("hole: a picked face, diameter and depth, then a counterbore", async ({ pag
   await page.locator("#modify-kind").selectOption("counterbore");
   await expect(page.locator("#modify-head_diameter")).toBeVisible();
   await expect(page.locator("#modify-head_depth")).toBeVisible();
-  await page.locator("#modify-diameter").fill("4");
-  await page.locator("#modify-head_diameter").fill("8");
-  await page.locator("#modify-head_depth").fill("2");
-  await page.locator("#modify-depth").fill("5");
-  await page.waitForFunction(
-    () =>
-      globalThis.__tcad.modifying.feature &&
-      globalThis.__tcad.modifying.feature.head_depth === 2 &&
-      globalThis.__tcad.modifying.feature.depth === 5 &&
-      globalThis.__tcad.modifying.ok,
-    null,
-    SLOW,
-  );
+  await fillUntilPreviewed(page, { diameter: 4, head_diameter: 8, head_depth: 2, depth: 5 });
   await page.locator("#modify-ok").click();
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 3, null, SLOW);
   await settled(page);
@@ -1152,6 +1165,16 @@ async function pointOnBody(page, request, { first, what }) {
   return found;
 }
 
+/// Clicks a point from `pointOnBody` and waits until the viewer has selected it.
+async function pickOnBody(page, request, which) {
+  const found = await pointOnBody(page, request, which);
+  await page.mouse.click(found.x, found.y);
+  await expect
+    .poll(() => page.evaluate((kind) => globalThis.__tcad.selection[kind], which.what))
+    .toBe(found.index);
+  return found;
+}
+
 test("modify tools build on the body that was picked, not the newest one", async ({
   page,
   request,
@@ -1159,9 +1182,7 @@ test("modify tools build on the body that was picked, not the newest one", async
   await openTwoBodies(page, request);
 
   // Fillet an edge of the first body: the base is f2, though f4 is the newest solid.
-  const edge = await pointOnBody(page, request, { first: true, what: "edge" });
-  await page.mouse.click(edge.x, edge.y);
-  await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.edge)).toBe(edge.index);
+  await pickOnBody(page, request, { first: true, what: "edge" });
   await page.keyboard.press("f");
   await previewReady(page);
   expect((await modifying(page)).feature.base).toBe("f2");
@@ -1177,9 +1198,7 @@ test("modify tools build on the body that was picked, not the newest one", async
 
   // The same on the second body: a fillet of its edge builds on f4 and leaves the first alone.
   await page.evaluate(() => document.activeElement?.blur());
-  const second = await pointOnBody(page, request, { first: false, what: "edge" });
-  await page.mouse.click(second.x, second.y);
-  await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.edge)).toBe(second.index);
+  await pickOnBody(page, request, { first: false, what: "edge" });
   await page.keyboard.press("f");
   await previewReady(page);
   expect((await modifying(page)).feature.base).toBe("f4");
@@ -1192,20 +1211,14 @@ test("modify tools build on the body that was picked, not the newest one", async
 
   // A hole in the second body names its tip, the new fillet f6.
   await page.evaluate(() => document.activeElement?.blur());
-  const face = await pointOnBody(page, request, { first: false, what: "face" });
-  await page.mouse.click(face.x, face.y);
-  await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(face.index);
+  await pickOnBody(page, request, { first: false, what: "face" });
   await page.keyboard.press("h");
   await previewReady(page);
   expect((await modifying(page)).feature.base).toBe("f6");
   await page.keyboard.press("Escape");
 
   // Shell with a face of the first body picked: its base is the fillet, the first body's tip.
-  const firstFace = await pointOnBody(page, request, { first: true, what: "face" });
-  await page.mouse.click(firstFace.x, firstFace.y);
-  await expect
-    .poll(() => page.evaluate(() => globalThis.__tcad.selection.face))
-    .toBe(firstFace.index);
+  await pickOnBody(page, request, { first: true, what: "face" });
   await page.locator("#tool-shell").click();
   await previewReady(page);
   expect((await modifying(page)).feature.base).toBe(fillet.id);

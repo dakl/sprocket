@@ -162,7 +162,7 @@ test("an arc keeps its ends on the circle when its radius changes", () => {
       { kind: "fix", e: "e1.c" },
     ],
   };
-  const arc = solve(gcs, sketch).sketch.entities[0];
+  const [arc] = solve(gcs, sketch).sketch.entities;
   near(arc.r, 8);
   near(arc.c[0], 0);
   // The angles are free, so they may drift a little. What must hold is that
