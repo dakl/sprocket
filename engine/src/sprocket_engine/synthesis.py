@@ -17,6 +17,7 @@ kept. If none does, it falls back to the nearest item to each picked point,
 which works but moves with the geometry. `strategy` says which kind was found.
 """
 
+from dataclasses import dataclass
 from typing import TypedDict, final
 
 from build123d import Compound, Face, ShapeList
@@ -76,6 +77,30 @@ def _indices(items: list[Item], universe: ShapeList[Item]) -> set[int]:
     return {index for item in items if (index := _index_of(item, universe)) is not None}
 
 
+@dataclass(frozen=True)
+class _Search:
+    """The shape, its items of one kind, and the indices of the items to pick."""
+
+    shape: Compound
+    ctx: Context | None
+    universe: ShapeList[Item]
+    target: set[int]
+
+    def resolved(self, steps: list[SelectorStep]) -> list[Item] | None:
+        try:
+            return resolve_selector(self.shape, {"select": steps}, self.ctx)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def exact(self, steps: list[SelectorStep]) -> bool:
+        items = self.resolved(steps)
+        return (
+            items is not None
+            and _indices(items, self.universe) == self.target
+            and len(items) == len(self.target)
+        )
+
+
 def synthesize(
     shape: Compound, ctx: Context | None, handles: list[str], feature_ids: list[str]
 ) -> Synthesis:
@@ -85,20 +110,24 @@ def synthesize(
     context they are in.
     """
     starter, universe = parse_handles(handles, shape)
-    target = {int(handle[1:]) for handle in handles}
-
-    def resolved(steps: list[SelectorStep]) -> list[Item] | None:
-        try:
-            return resolve_selector(shape, {"select": steps}, ctx)
-        except Exception:  # noqa: BLE001
-            return None
-
-    def exact(steps: list[SelectorStep]) -> bool:
-        items = resolved(steps)
-        return (
-            items is not None and _indices(items, universe) == target and len(items) == len(target)
+    search = _Search(shape, ctx, universe, {int(handle[1:]) for handle in handles})
+    found = _structural(search, starter, feature_ids)
+    if found:
+        _, strategy, steps = min(found, key=lambda entry: entry[0])
+        return _answer(steps, strategy, len(search.target))
+    steps = _by_position(search, starter)
+    if not search.exact(steps):
+        raise SelectorError(
+            "no selector picks exactly those, because some of them are the same "
+            "distance from each other"
         )
+    return _answer(steps, "position", len(search.target))
 
+
+def _structural(
+    search: _Search, starter: Starter, feature_ids: list[str]
+) -> list[tuple[tuple[int, int], str, list[SelectorStep]]]:
+    """Every chain of structural steps that picks exactly the target, with its rank."""
     found: list[tuple[tuple[int, int], str, list[SelectorStep]]] = []
 
     def keep(steps: list[SelectorStep], strategy: str) -> None:
@@ -121,10 +150,9 @@ def synthesize(
     for prefix, strategy in prefixes:
         for narrowing in narrowings:
             steps: list[SelectorStep] = [{"op": starter}, *prefix, *narrowing]
-            current = resolved(steps)
-            if not current:
+            if not search.resolved(steps):
                 continue
-            if exact(steps):
+            if search.exact(steps):
                 keep(steps, strategy)
             # Everything level with the highest or lowest item. It follows the
             # geometry: a part that gains an edge up there changes the count,
@@ -135,14 +163,14 @@ def synthesize(
                         *steps,
                         {"op": "at_end", "axis": axis, "end": end},
                     ]
-                    if exact(candidate):
+                    if search.exact(candidate):
                         keep(candidate, strategy)
+    return found
 
-    if found:
-        _, strategy, steps = min(found, key=lambda entry: entry[0])
-        return _answer(steps, strategy, len(target))
 
-    # Nothing structural picks exactly this set. Name it by where it is.
+def _by_position(search: _Search, starter: Starter) -> list[SelectorStep]:
+    """Nothing structural picks exactly this set. Name it by where it is."""
+    universe, target = search.universe, search.target
     centres = [
         [
             round(coordinate, 6)
@@ -154,31 +182,21 @@ def synthesize(
         ]
         for index in sorted(target)
     ]
-    steps = [{"op": starter}, {"op": "nearest_each", "points": centres}]
     if len(target) == 1 and starter == "faces":
         # One flat face keeps the normal tie-break nearest_to has, so a pick next
         # to a thin wall cannot land on the other side of it.
         face = universe[next(iter(target))]
         if isinstance(face, Face) and face.geom_type.name == "PLANE":
             normal = face.normal_at(face.center())
-            steps = [
+            return [
                 {"op": starter},
                 {
                     "op": "nearest_to",
                     "point": centres[0],
-                    "normal": [
-                        round(normal.X, 6),
-                        round(normal.Y, 6),
-                        round(normal.Z, 6),
-                    ],
+                    "normal": [round(normal.X, 6), round(normal.Y, 6), round(normal.Z, 6)],
                 },
             ]
-    if not exact(steps):
-        raise SelectorError(
-            "no selector picks exactly those, because some of them are the same "
-            "distance from each other"
-        )
-    return _answer(steps, "position", len(target))
+    return [{"op": starter}, {"op": "nearest_each", "points": centres}]
 
 
 def _answer(steps: list[SelectorStep], strategy: str, count: int) -> Synthesis:

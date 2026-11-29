@@ -37,6 +37,7 @@ from sprocket_engine.model import (
     EntityReference,
     JSONObject,
     ReplayDocument,
+    SketchFeature,
     SolveResult,
     SolverSketch,
     json_objects,
@@ -66,6 +67,8 @@ EXPRESSION_PREFIX = "="
 
 # Two numbers closer than this are the same number, as a solver's float noise.
 SAME_NUMBER = 1e-9
+# A solved value within this fraction of its expression's value still is that value.
+SAME_VALUE = 1e-6
 
 _BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -148,39 +151,44 @@ def evaluate(expression: str, parameters: dict[str, float]) -> float:
     are the obvious next ask, and they are deliberately absent until something
     needs them.
     """
+    tree = _parse(expression)
     try:
-        tree = ast.parse(expression, mode="eval")
-    except SyntaxError as exc:
-        raise DocumentError(f"cannot parse expression {expression!r}: {exc.msg}") from None
-
-    def walk(node: ast.AST) -> float:
-        if isinstance(node, ast.Expression):
-            return walk(node.body)
-        if isinstance(node, ast.Constant):
-            value: object = node.value
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                raise DocumentError(f"expression {expression!r} holds a non-numeric constant")
-            return value
-        if isinstance(node, ast.Name):
-            if node.id not in parameters:
-                known = ", ".join(sorted(parameters)) or "none"
-                raise DocumentError(
-                    f"expression {expression!r} uses unknown parameter {node.id!r} (known: {known})"
-                )
-            return parameters[node.id]
-        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            return _BINARY[type(node.op)](walk(node.left), walk(node.right))
-        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
-            return _UNARY[type(node.op)](walk(node.operand))
-        raise DocumentError(
-            f"expression {expression!r} uses {type(node).__name__}, which is not allowed here"
-        )
-
-    try:
-        value = walk(tree)
+        value = _walk(tree.body, expression, parameters)
     except ZeroDivisionError:
         raise DocumentError(f"expression {expression!r} divides by zero") from None
     return float(value)
+
+
+def _walk(node: ast.AST, expression: str, parameters: dict[str, float]) -> float:
+    """The value of one node of `expression`'s tree."""
+    if isinstance(node, ast.Constant):
+        return _constant(node, expression)
+    if isinstance(node, ast.Name):
+        return _parameter(node, expression, parameters)
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        left = _walk(node.left, expression, parameters)
+        return _BINARY[type(node.op)](left, _walk(node.right, expression, parameters))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        return _UNARY[type(node.op)](_walk(node.operand, expression, parameters))
+    raise DocumentError(
+        f"expression {expression!r} uses {type(node).__name__}, which is not allowed here"
+    )
+
+
+def _constant(node: ast.Constant, expression: str) -> float:
+    value: object = node.value
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise DocumentError(f"expression {expression!r} holds a non-numeric constant")
+    return value
+
+
+def _parameter(node: ast.Name, expression: str, parameters: dict[str, float]) -> float:
+    if node.id not in parameters:
+        known = ", ".join(sorted(parameters)) or "none"
+        raise DocumentError(
+            f"expression {expression!r} uses unknown parameter {node.id!r} (known: {known})"
+        )
+    return parameters[node.id]
 
 
 def resolve_parameters(parameters: JSONObject) -> dict[str, float]:
@@ -198,28 +206,21 @@ def resolve_parameters(parameters: JSONObject) -> dict[str, float]:
             cycle = " -> ".join([*resolving[resolving.index(name) :], name])
             raise DocumentError(f"parameters form a cycle: {cycle}")
 
-        raw = parameters[name]
-        if isinstance(raw, bool) or not isinstance(raw, int | float | str):
-            raise DocumentError(f"parameter {name!r} must be a number or an expression string")
+        raw = _parameter_value(name, parameters[name])
         if not isinstance(raw, str):
-            resolved[name] = float(raw)
+            resolved[name] = raw
             return resolved[name]
-        if not raw.startswith(EXPRESSION_PREFIX):
-            raise DocumentError(
-                f"parameter {name!r} is a string, so it must start with {EXPRESSION_PREFIX!r}"
-            )
 
         resolving.append(name)
         # Resolve every name this expression mentions before evaluating it, so
         # `evaluate` only ever sees numbers and the cycle check sits here.
         expression = raw[len(EXPRESSION_PREFIX) :]
-        for node in ast.walk(_parse(expression)):
-            if isinstance(node, ast.Name):
-                if node.id not in parameters:
-                    raise DocumentError(
-                        f"parameter {name!r} references unknown parameter {node.id!r}"
-                    )
-                _ = resolve(node.id)
+        for mentioned in _names_in(expression):
+            if mentioned not in parameters:
+                raise DocumentError(
+                    f"parameter {name!r} references unknown parameter {mentioned!r}"
+                )
+            _ = resolve(mentioned)
         _ = resolving.pop()
 
         resolved[name] = evaluate(expression, resolved)
@@ -228,6 +229,24 @@ def resolve_parameters(parameters: JSONObject) -> dict[str, float]:
     for name in parameters:
         _ = resolve(name)
     return resolved
+
+
+def _parameter_value(name: str, raw: JSON) -> float | str:
+    """A parameter's number, or its expression string with the prefix."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        raise DocumentError(f"parameter {name!r} must be a number or an expression string")
+    if not isinstance(raw, str):
+        return float(raw)
+    if not raw.startswith(EXPRESSION_PREFIX):
+        raise DocumentError(
+            f"parameter {name!r} is a string, so it must start with {EXPRESSION_PREFIX!r}"
+        )
+    return raw
+
+
+def _names_in(expression: str) -> list[str]:
+    """Every parameter name `expression` mentions, in the order the tree walk meets them."""
+    return [node.id for node in ast.walk(_parse(expression)) if isinstance(node, ast.Name)]
 
 
 def _parse(expression: str) -> ast.Expression:
@@ -276,14 +295,7 @@ def keep_expressions(
         and isinstance(new, int | float)
         and not isinstance(new, bool)
     ):
-        try:
-            value = evaluate(old[len(EXPRESSION_PREFIX) :], parameters)
-        except DocumentError:
-            return new
-        if abs(value - new) <= 1e-6 * max(1.0, abs(value)):
-            return old
-        unlinked.append({"field": path, "was": old, "now": new})
-        return new
+        return _keep_number(old, new, parameters, unlinked, path)
     if isinstance(old, dict) and isinstance(new, dict):
         return {
             key: keep_expressions(
@@ -311,6 +323,20 @@ def keep_expressions(
                 keep_expressions(a, b, parameters, unlinked, f"{path}[{i}]")
                 for i, (a, b) in enumerate(zip(old, new, strict=True))
             ]
+    return new
+
+
+def _keep_number(
+    old: str, new: float, parameters: dict[str, float], unlinked: list[JSON], path: str
+) -> JSON:
+    """`old`, the expression, while `new` still equals its value; otherwise `new`."""
+    try:
+        value = evaluate(old[len(EXPRESSION_PREFIX) :], parameters)
+    except DocumentError:
+        return new
+    if abs(value - new) <= SAME_VALUE * max(1.0, abs(value)):
+        return old
+    unlinked.append({"field": path, "was": old, "now": new})
     return new
 
 
@@ -363,6 +389,79 @@ def _index(value: JSON) -> int:
     return value
 
 
+def _read_object(path: Path) -> tuple[bytes, JSONObject]:
+    """The file's bytes, and the JSON object they hold."""
+    try:
+        raw_bytes = path.read_bytes()
+        raw = raw_bytes.decode()
+    except OSError as exc:
+        raise DocumentError(f"cannot read document {path}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        # A ValueError, not an OSError, so the clause above does not catch
+        # it. Pointing at an .stl or .step instead of the .sprocket file lands here.
+        raise DocumentError(f"{path} is not UTF-8 text, so it is not a document") from None
+    try:
+        data = parse_json(raw)
+    except ValueError as exc:
+        raise DocumentError(f"{path} is not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise DocumentError(f"{path}: a document must be a JSON object")
+    return raw_bytes, data
+
+
+def _features_of(path: Path, data: JSONObject) -> list[JSONObject]:
+    # Present, not merely well formed. A file with no `features` at all is
+    # a typo or the wrong file far more often than it is an empty part,
+    # and defaulting it to [] builds nothing and reports success.
+    features = data.get("features")
+    if not isinstance(features, list) or not all(isinstance(item, dict) for item in features):
+        raise DocumentError(f"{path}: 'features' must be a list of objects")
+    return [item for item in features if isinstance(item, dict)]
+
+
+def _rollback_index_of(path: Path, data: JSONObject, count: int) -> int:
+    rollback_index = data.get("rollback_index", count)
+    if isinstance(rollback_index, bool) or not isinstance(rollback_index, int):
+        raise DocumentError(f"{path}: 'rollback_index' must be an integer")
+    if not 0 <= rollback_index <= count:
+        raise DocumentError(f"{path}: 'rollback_index' is {rollback_index}, outside 0..{count}")
+    return rollback_index
+
+
+def _object_of(path: Path, data: JSONObject, key: str) -> JSONObject:
+    value = data.get(key, {})
+    if not isinstance(value, dict):
+        raise DocumentError(f"{path}: {key!r} must be a JSON object")
+    return value
+
+
+def _revision_of(path: Path, data: JSONObject) -> int:
+    revision = data.get("revision", 0)
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise DocumentError(f"{path}: 'revision' must be a non-negative integer")
+    return revision
+
+
+def _log_of(path: Path, data: JSONObject) -> list[JSONObject]:
+    log = data.get("log", [])
+    if not isinstance(log, list):
+        raise DocumentError(f"{path}: 'log' must be a list")
+    return [entry for entry in log if isinstance(entry, dict)]
+
+
+def _bodies_of(path: Path, data: JSONObject) -> dict[str, JSONObject]:
+    value = data.get("bodies", {})
+    if not isinstance(value, dict):
+        raise DocumentError(f"{path}: 'bodies' must be a JSON object keyed by body id")
+    bodies: dict[str, JSONObject] = {}
+    for body_id, settings in value.items():
+        try:
+            bodies[body_id] = _check_body_settings(settings)
+        except DocumentError as exc:
+            raise DocumentError(f"{path}: body {body_id!r}: {exc}") from None
+    return bodies
+
+
 class Document:
     """One editable document, plus its revision, log and parameters.
 
@@ -371,11 +470,12 @@ class Document:
     beside the first is a crash, not a race.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # one argument per field of the file
         self,
         features: list[JSONObject] | None = None,
         rollback_index: int | None = None,
         parameters: JSONObject | None = None,
+        *,
         revision: int = 0,
         log: list[JSONObject] | None = None,
         path: Path | None = None,
@@ -418,79 +518,23 @@ class Document:
         revision 0 with no parameters and an empty log.
         """
         path = Path(path)
+        raw_bytes, data = _read_object(path)
+        features = _features_of(path, data)
         try:
-            raw_bytes = path.read_bytes()
-            raw = raw_bytes.decode()
-        except OSError as exc:
-            raise DocumentError(f"cannot read document {path}: {exc.strerror}") from None
-        except UnicodeDecodeError:
-            # A ValueError, not an OSError, so the clause above does not catch
-            # it. Pointing at an .stl or .step instead of the .sprocket file lands here.
-            raise DocumentError(f"{path} is not UTF-8 text, so it is not a document") from None
-        try:
-            data = parse_json(raw)
-        except ValueError as exc:
-            raise DocumentError(f"{path} is not valid JSON: {exc}") from None
-        if not isinstance(data, dict):
-            raise DocumentError(f"{path}: a document must be a JSON object")
-
-        # Present, not merely well formed. A file with no `features` at all is
-        # a typo or the wrong file far more often than it is an empty part,
-        # and defaulting it to [] builds nothing and reports success.
-        features_value = data.get("features")
-        if not isinstance(features_value, list) or not all(
-            isinstance(item, dict) for item in features_value
-        ):
-            raise DocumentError(f"{path}: 'features' must be a list of objects")
-        features = [item for item in features_value if isinstance(item, dict)]
-
-        rollback_index = data.get("rollback_index", len(features))
-        if isinstance(rollback_index, bool) or not isinstance(rollback_index, int):
-            raise DocumentError(f"{path}: 'rollback_index' must be an integer")
-        if not 0 <= rollback_index <= len(features):
-            raise DocumentError(
-                f"{path}: 'rollback_index' is {rollback_index}, outside 0..{len(features)}"
-            )
-
-        parameters = data.get("parameters", {})
-        if not isinstance(parameters, dict):
-            raise DocumentError(f"{path}: 'parameters' must be a JSON object")
-
-        revision = data.get("revision", 0)
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
-            raise DocumentError(f"{path}: 'revision' must be a non-negative integer")
-
-        log = data.get("log", [])
-        if not isinstance(log, list):
-            raise DocumentError(f"{path}: 'log' must be a list")
-
-        appearances = data.get("appearances", [])
-        try:
-            checked = _check_appearances(appearances)
+            appearances = _check_appearances(data.get("appearances", []))
         except DocumentError as exc:
             raise DocumentError(f"{path}: {exc}") from None
-
-        bodies_value = data.get("bodies", {})
-        if not isinstance(bodies_value, dict):
-            raise DocumentError(f"{path}: 'bodies' must be a JSON object keyed by body id")
-        bodies: dict[str, JSONObject] = {}
-        for body_id, settings in bodies_value.items():
-            try:
-                bodies[body_id] = _check_body_settings(settings)
-            except DocumentError as exc:
-                raise DocumentError(f"{path}: body {body_id!r}: {exc}") from None
-
         for feature in features:
             assign_constraint_ids(feature)
         document = cls(
             features,
-            rollback_index,
-            parameters,
-            revision,
-            [entry for entry in log if isinstance(entry, dict)],
-            path,
-            checked,
-            bodies,
+            _rollback_index_of(path, data, len(features)),
+            _object_of(path, data, "parameters"),
+            revision=_revision_of(path, data),
+            log=_log_of(path, data),
+            path=path,
+            appearances=appearances,
+            bodies=_bodies_of(path, data),
         )
         _ = resolve_parameters(document.parameters)  # fail at open, not at first build
         document.saved_sha256 = hashlib.sha256(raw_bytes).hexdigest()
@@ -655,8 +699,7 @@ class Document:
             self.features,
             self.rollback_index,
             self.parameters,
-            self.revision,
-            [],
+            revision=self.revision,
             appearances=copy.deepcopy(self.appearances),
             bodies=copy.deepcopy(self.bodies),
         )
@@ -919,29 +962,12 @@ class Document:
             sketch = sketch_feature(new)
             if sketch is None:
                 continue
-            if has_references(new):
-                try:
-                    sketch = with_references_updated(sketch, self._projector(index, after))
-                except Exception:  # noqa: BLE001
-                    # A reference that does not resolve is that
-                    # feature's own failure to report, not this
-                    # edit's.
-                    unsolved.append(stored["id"])
-                    continue
-            constraints = sketch.get("constraints", [])
-            result = solve({"entities": sketch.get("entities", []), "constraints": constraints})
-            if not result["ok"]:
-                names = ", ".join(
-                    f"{constraints[i].get('id', i)} ({constraints[i]['kind']})"
-                    for i in result["conflicting"]
-                )
-                raise DocumentError(
-                    f"that value leaves sketch {stored['id']!r} with no solution"
-                    + (f". These constraints conflict: {names}" if names else "")
-                )
-            solved = to_json({**sketch, "entities": result["sketch"]["entities"]})
+            solved = self._solved_entities(index, sketch, has_references(new), after, solve)
+            if solved is None:
+                unsolved.append(stored["id"])
+                continue
             self.features[index] = _keep_object(
-                stored, {**stored, "entities": solved["entities"]}, after, unlinked
+                stored, {**stored, "entities": solved}, after, unlinked
             )
         detail: JSONObject = {}
         if unsolved:
@@ -949,6 +975,37 @@ class Document:
         if unlinked:
             detail["unlinked"] = unlinked
         return detail
+
+    def _solved_entities(
+        self,
+        index: int,
+        sketch: SketchFeature,
+        references: bool,  # noqa: FBT001  # whether to project its references again first
+        after: dict[str, float],
+        solve: Callable[[SolverSketch], SolveResult],
+    ) -> JSON | None:
+        """The entities of `sketch` solved with the new numbers.
+
+        None when one of its references does not resolve: that is the
+        referencing feature's own failure to report, not this edit's.
+        """
+        if references:
+            try:
+                sketch = with_references_updated(sketch, self._projector(index, after))
+            except Exception:  # noqa: BLE001
+                return None
+        constraints = sketch.get("constraints", [])
+        result = solve({"entities": sketch.get("entities", []), "constraints": constraints})
+        if not result["ok"]:
+            names = ", ".join(
+                f"{constraints[i].get('id', i)} ({constraints[i]['kind']})"
+                for i in result["conflicting"]
+            )
+            raise DocumentError(
+                f"that value leaves sketch {sketch['id']!r} with no solution"
+                + (f". These constraints conflict: {names}" if names else "")
+            )
+        return to_json({**sketch, "entities": result["sketch"]["entities"]})["entities"]
 
     def _edit_sketch(self, edit: JSONObject) -> JSONObject:
         feature_id = edit.get("id")

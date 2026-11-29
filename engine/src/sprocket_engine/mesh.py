@@ -458,41 +458,7 @@ def export_mesh(
     appearances = appearances or []
     body_entries: list[BodyEntry] = []
     if bodies:
-        ordered = [body for body in bodies if not body.reference] + [
-            body for body in bodies if body.reference
-        ]
-        meshes = [tessellate(body.shape) for body in ordered]
-        mesh = _concatenate(meshes)
-        face_counts = [len(item.triangles_per_face) for item in meshes]
-        for body, item, count in zip(ordered, meshes, face_counts, strict=True):
-            entry: BodyEntry = {
-                "id": body.id,
-                # The newest feature of the body: what a
-                # Modify tool names as its base.
-                "tip": body.tip,
-                "name": body.name,
-                "color": body.color,
-                "visible": body.visible,
-                "reference": body.reference,
-                "faces": count,
-                "edges": len(item.segments_per_edge),
-            }
-            # Only when set, so a document with no
-            # finishes writes the same bytes as before.
-            if body.material:
-                entry["material"] = body.material
-            # Only when it differs from the default, a ghost for a reference
-            # body and solid for a part, so older documents write the same bytes.
-            if body.ghost != body.reference:
-                entry["ghost"] = body.ghost
-            body_entries.append(entry)
-        if appearances or any(body.color for body in ordered):
-            mesh.face_colors = body_colours(ordered, face_counts, shape, appearances)
-        mesh.face_materials = face_materials(
-            [body.material for body in ordered], face_counts, shape, appearances
-        )
-        expected_faces = sum(len(body.shape.faces()) for body in ordered)
-        expected_edges = sum(len(body.shape.edges()) for body in ordered)
+        mesh, body_entries, expected = _mesh_of_bodies(bodies, shape, appearances)
     else:
         if shape is None:
             raise ValueError("a mesh needs a shape or bodies")
@@ -500,28 +466,105 @@ def export_mesh(
         if appearances:
             mesh.face_colors = face_colours(shape, appearances)
             mesh.face_materials = face_materials([None], [len(shape.faces())], shape, appearances)
-        expected_faces, expected_edges = len(shape.faces()), len(shape.edges())
+        expected = (len(shape.faces()), len(shape.edges()))
+    _check(mesh, expected)
 
-    vertex_count = len(mesh.vertices) // 3
-    triangle_count = len(mesh.triangles) // 3
-    face_count = len(mesh.triangles_per_face)
-    edge_count = len(mesh.segments_per_edge)
-    segment_count = int(mesh.segments_per_edge.sum())
+    payload, entries = _payload(mesh)
+    header: MeshHeader = {
+        "format": FORMAT,
+        "version": VERSION if mesh.face_materials is None else VERSION_WITH_MATERIALS,
+        "counts": {
+            "vertices": len(mesh.vertices) // 3,
+            "triangles": len(mesh.triangles) // 3,
+            "faces": len(mesh.triangles_per_face),
+            "edges": len(mesh.segments_per_edge),
+            "segments": int(mesh.segments_per_edge.sum()),
+        },
+        "buffers": entries,
+    }
+    if body_entries:
+        header["bodies"] = body_entries
+    _write(Path(path), header, payload)
+    return header
 
-    # These four have bitten this pipeline before as silent corruption rather
-    # than an error: a buffer whose length disagrees with its run lengths draws
-    # a plausible-looking part with the wrong faces highlighted. Fail here.
-    if triangle_count != int(mesh.triangles_per_face.sum()):
+
+def _mesh_of_bodies(
+    bodies: Sequence[Body], shape: Compound | None, appearances: Sequence[JSONObject]
+) -> tuple[Mesh, list[BodyEntry], tuple[int, int]]:
+    """One mesh of every body, parts first and references after them.
+
+    Also returns each body's header entry, and the face and edge counts the
+    B-rep has, for `_check`.
+    """
+    ordered = [body for body in bodies if not body.reference] + [
+        body for body in bodies if body.reference
+    ]
+    meshes = [tessellate(body.shape) for body in ordered]
+    mesh = _concatenate(meshes)
+    face_counts = [len(item.triangles_per_face) for item in meshes]
+    entries = [
+        _body_entry(body, count, len(item.segments_per_edge))
+        for body, item, count in zip(ordered, meshes, face_counts, strict=True)
+    ]
+    if appearances or any(body.color for body in ordered):
+        mesh.face_colors = body_colours(ordered, face_counts, shape, appearances)
+    mesh.face_materials = face_materials(
+        [body.material for body in ordered], face_counts, shape, appearances
+    )
+    expected = (
+        sum(len(body.shape.faces()) for body in ordered),
+        sum(len(body.shape.edges()) for body in ordered),
+    )
+    return mesh, entries, expected
+
+
+def _body_entry(body: Body, faces: int, edges: int) -> BodyEntry:
+    entry: BodyEntry = {
+        "id": body.id,
+        # The newest feature of the body: what a
+        # Modify tool names as its base.
+        "tip": body.tip,
+        "name": body.name,
+        "color": body.color,
+        "visible": body.visible,
+        "reference": body.reference,
+        "faces": faces,
+        "edges": edges,
+    }
+    # Only when set, so a document with no
+    # finishes writes the same bytes as before.
+    if body.material:
+        entry["material"] = body.material
+    # Only when it differs from the default, a ghost for a reference
+    # body and solid for a part, so older documents write the same bytes.
+    if body.ghost != body.reference:
+        entry["ghost"] = body.ghost
+    return entry
+
+
+def _check(mesh: Mesh, expected: tuple[int, int]) -> None:
+    """Fails on a mesh whose buffers disagree with each other or with the B-rep.
+
+    These four have bitten this pipeline before as silent corruption rather
+    than an error: a buffer whose length disagrees with its run lengths draws
+    a plausible-looking part with the wrong faces highlighted.
+    """
+    if len(mesh.triangles) // 3 != int(mesh.triangles_per_face.sum()):
         raise ValueError("triangles_per_face does not sum to the triangle count")
-    if len(mesh.edges) != 2 * segment_count:
+    if len(mesh.edges) != 2 * int(mesh.segments_per_edge.sum()):
         raise ValueError("edges is not two points per segment")
     if len(mesh.normals) != len(mesh.vertices):
         raise ValueError("one normal per vertex expected")
-    if face_count != expected_faces or edge_count != expected_edges:
+    if (len(mesh.triangles_per_face), len(mesh.segments_per_edge)) != expected:
         raise ValueError("tessellation disagrees with the B-rep's face or edge count")
 
-    # An offset needs every earlier buffer's padded size, so lay the payload
-    # out first and build the header from the result.
+
+def _payload(mesh: Mesh) -> tuple[bytearray, dict[str, BufferEntry]]:
+    """The buffers back to back, each padded to 4 bytes, and where each starts.
+
+    An offset needs every earlier buffer's padded size, so the payload is laid
+    out first and the header built from the result.
+    """
     payload = bytearray()
     entries: dict[str, BufferEntry] = {}
     for name, buffer, dtype, type_tag in _buffers(mesh):
@@ -535,32 +578,17 @@ def export_mesh(
         }
         payload += array.tobytes()
         payload += b"\0" * _pad_to_4(len(payload))
+    return payload, entries
 
-    header: MeshHeader = {
-        "format": FORMAT,
-        "version": VERSION if mesh.face_materials is None else VERSION_WITH_MATERIALS,
-        "counts": {
-            "vertices": vertex_count,
-            "triangles": triangle_count,
-            "faces": face_count,
-            "edges": edge_count,
-            "segments": segment_count,
-        },
-        "buffers": entries,
-    }
-    if body_entries:
-        header["bodies"] = body_entries
 
+def _write(path: Path, header: MeshHeader, payload: bytearray) -> None:
     header_bytes = json.dumps(header).encode()
     # The recorded header length includes the padding, so the payload starts at
     # exactly 4 + that. Pad by the header's own length, not the total: the
     # leading uint32 is already 4 bytes, so it does not shift the alignment.
     padding = _pad_to_4(len(header_bytes))
-
-    path = Path(path)
     with path.open("wb") as out:
         _ = out.write(struct.pack("<I", len(header_bytes) + padding))
         _ = out.write(header_bytes)
         _ = out.write(b"\0" * padding)
         _ = out.write(payload)
-    return header

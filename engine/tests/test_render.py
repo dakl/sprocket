@@ -134,7 +134,7 @@ def test_highlight_paints_the_face_geometry_names(box, tmp_path: Path) -> None:
 
 
 def test_a_render_reports_what_it_drew(box, tmp_path: Path) -> None:
-    info = render_png(box, tmp_path / "iso.png", camera="top", width=200, height=160)
+    info = render_png(box, tmp_path / "iso.png", camera="top", size=(200, 160))
     assert (info["width"], info["height"], info["camera"]) == (200, 160, "top")
     assert info["faces"] == len(box.faces())
     assert read_png(tmp_path / "iso.png").shape == (160, 200, 3)
@@ -158,7 +158,7 @@ def test_an_unknown_camera_is_refused(box, tmp_path: Path) -> None:
 
 def test_a_silly_size_is_refused(box, tmp_path: Path) -> None:
     with pytest.raises(RenderError):
-        render_png(box, tmp_path / "nope.png", width=4, height=4)
+        render_png(box, tmp_path / "nope.png", size=(4, 4))
 
 
 def test_an_out_of_range_highlight_handle_is_refused(box, tmp_path: Path) -> None:

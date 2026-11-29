@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import sprocket_engine
-from sprocket_engine.cli import _build_document
+from sprocket_engine.cli import Outputs, _build_document
 
 GOLDEN_DOCUMENT = Path(__file__).parent / "golden" / "rect_extrude" / "document.json"
 
@@ -168,7 +168,7 @@ def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path) -> None
     document_path = tmp_path / "document.json"
     document_path.write_text(json.dumps({"features": {"f1": {"type": "sketch"}}}))
 
-    success, output, failed_id = _build_document(document_path, None, None, tmp_path / "cache")
+    success, output, failed_id = _build_document(document_path, Outputs(), tmp_path / "cache")
 
     assert success is False
     assert "'features' must be a list of objects" in output

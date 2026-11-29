@@ -642,51 +642,14 @@ def _next_id(client: Caller, op_name: str) -> str:
 SKETCH_TOOL_NAMES = {tool.name for tool in sketch_tools()}
 
 
-def call(client: Caller, name: str, arguments: JSONObject) -> Content:
-    """Runs one tool against the daemon and returns MCP content."""
-    if name in SKETCH_TOOL_NAMES:
-        return _json_content(client.call(name[len("sketch_") :], author=AUTHOR, **arguments))
-
-    if name.startswith("add_"):
-        op_name = name[len("add_") :]
-        if op_name not in REGISTRY:
-            raise ValueError(f"no op named {op_name!r}")
-        feature: JSONObject = {
-            key: value for key, value in arguments.items() if key not in EDIT_PROPERTIES
-        }
-        feature["type"] = op_name
-        _ = feature.setdefault("id", _next_id(client, op_name))
-        edit: JSONObject = {"op": "insert", "feature": feature}
-        if "index" in arguments:
-            edit["index"] = arguments["index"]
-        return _json_content(
-            client.call(
-                "apply_edit",
-                edits=[edit],
-                base_revision=arguments.get("base_revision"),
-                author=AUTHOR,
-            )
-        )
-
-    if name == "render_view":
-        return _render(client, arguments)
-
-    if name == "screenshot_app":
-        return _render(client, arguments, method="screenshot_app")
-
-    if name == "agent_pointer":
-        return _json_content(client.call(name, **arguments))
-
-    if name in (
-        "apply_edit",
-        "set_rollback",
-        "set_parameter",
-        "set_body",
-        "set_appearances",
-    ):
-        return _json_content(client.call(name, author=AUTHOR, **arguments))
-
-    if name in (
+# Tools that change the document, so the daemon records who made the change.
+AUTHORED_TOOLS = frozenset(
+    {"apply_edit", "set_rollback", "set_parameter", "set_body", "set_appearances"}
+)
+# Tools that pass straight through to the daemon method of the same name.
+PLAIN_TOOLS = frozenset(
+    {
+        "agent_pointer",
         "get_document",
         "get_timeline",
         "get_profiles",
@@ -704,10 +667,43 @@ def call(client: Caller, name: str, arguments: JSONObject) -> Content:
         "get_file_status",
         "face_sketch_plane",
         "section",
-    ):
-        return _json_content(client.call(name, **arguments))
+    }
+)
 
+
+def call(client: Caller, name: str, arguments: JSONObject) -> Content:
+    """Runs one tool against the daemon and returns MCP content."""
+    if name in SKETCH_TOOL_NAMES:
+        return _json_content(client.call(name[len("sketch_") :], author=AUTHOR, **arguments))
+    if name.startswith("add_"):
+        return _json_content(_add_feature(client, name[len("add_") :], arguments))
+    if name in ("render_view", "screenshot_app"):
+        return _render(client, arguments, method=name)
+    if name in AUTHORED_TOOLS:
+        return _json_content(client.call(name, author=AUTHOR, **arguments))
+    if name in PLAIN_TOOLS:
+        return _json_content(client.call(name, **arguments))
     raise ValueError(f"no tool named {name!r}")
+
+
+def _add_feature(client: Caller, op_name: str, arguments: JSONObject) -> JSONObject:
+    """Inserts one feature of `op_name` built from the tool's arguments."""
+    if op_name not in REGISTRY:
+        raise ValueError(f"no op named {op_name!r}")
+    feature: JSONObject = {
+        key: value for key, value in arguments.items() if key not in EDIT_PROPERTIES
+    }
+    feature["type"] = op_name
+    _ = feature.setdefault("id", _next_id(client, op_name))
+    edit: JSONObject = {"op": "insert", "feature": feature}
+    if "index" in arguments:
+        edit["index"] = arguments["index"]
+    return client.call(
+        "apply_edit",
+        edits=[edit],
+        base_revision=arguments.get("base_revision"),
+        author=AUTHOR,
+    )
 
 
 def _render(client: Caller, arguments: JSONObject, method: str = "render_view") -> Content:

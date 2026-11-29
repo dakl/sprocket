@@ -495,15 +495,13 @@ def _counter_clockwise(points: list[Point2]) -> list[Point2]:
     return points if signed_area >= 0 else points[::-1]
 
 
-def _moved(
-    entity: Entity,
-    index: int,
-    du: float,
-    dv: float,
-    turn: float,
-    centre: Sequence[float],
-) -> Entity:
+# One pattern copy's move: shift u, shift v, turn in radians, and the centre it turns about.
+type Move = tuple[float, float, float, Sequence[float]]
+
+
+def _moved(entity: Entity, index: int, move: Move) -> Entity:
     """A copy of `entity` turned by `turn` radians about `centre`, then shifted by (du, dv)."""
+    du, dv, turn, centre = move
     cos, sin = math.cos(turn), math.sin(turn)
 
     def point(uv: list[float]) -> list[float]:
@@ -557,10 +555,9 @@ def sketch_entities(feature: SketchFeature) -> list[Entity]:
         else:
             msg = "a sketch pattern needs linear or circular"
             raise ValueError(msg)
-        for index, (du, dv, turn, centre) in enumerate(moves[1:], start=1):
+        for index, move in enumerate(moves[1:], start=1):
             entities.extend(
-                _moved(by_id[entity_id], index, du, dv, turn, centre)
-                for entity_id in pattern["entities"]
+                _moved(by_id[entity_id], index, move) for entity_id in pattern["entities"]
             )
     return entities
 
@@ -636,31 +633,7 @@ def check_entities(feature: SketchFeature) -> None:
     that exists. A constraint on a deleted entity would otherwise replay fine
     and break the next time the viewer solves the sketch.
     """
-    kinds: dict[str, str] = {}
-    for entity in feature.get("entities", []):
-        entity_id = entity["id"]
-        if entity_id in kinds:
-            raise ValueError(f"sketch {feature['id']!r} has two entities with id {entity_id!r}")
-        missing = [name for name in _ENTITY_FIELDS[entity["kind"]] if name not in entity]
-        if missing:
-            raise ValueError(f"{entity['kind']} {entity_id!r} needs {', '.join(missing)}")
-        kinds[entity_id] = entity["kind"]
-
-    def check_reference(constraint: Constraint, reference: str) -> None:
-        if reference in PLANE_REFERENCES:
-            return
-        entity_id, _, point = reference.partition(".")
-        if entity_id not in kinds:
-            raise ValueError(
-                f"constraint {constraint['kind']!r} refers to {reference!r}, and there is no "
-                f"entity {entity_id!r}"
-            )
-        if point and point not in _POINTS[kinds[entity_id]]:
-            raise ValueError(
-                f"constraint {constraint['kind']!r} refers to {reference!r}, but a "
-                f"{kinds[entity_id]} has no point {point!r}"
-            )
-
+    kinds = _entity_kinds(feature)
     constraint_ids: set[str] = set()
     for constraint in feature.get("constraints", []):
         constraint_id = constraint.get("id")
@@ -670,22 +643,52 @@ def check_entities(feature: SketchFeature) -> None:
                     f"sketch {feature['id']!r} has two constraints with id {constraint_id!r}"
                 )
             constraint_ids.add(constraint_id)
-        wanted = CONSTRAINT_FIELDS[constraint["kind"]]
-        missing = [name for name in wanted if name not in constraint]
+        _check_constraint(constraint, kinds)
+
+
+def _entity_kinds(feature: SketchFeature) -> dict[str, str]:
+    """Each entity's kind by id, once its id is unique and its fields are all there."""
+    kinds: dict[str, str] = {}
+    for entity in feature.get("entities", []):
+        entity_id = entity["id"]
+        if entity_id in kinds:
+            raise ValueError(f"sketch {feature['id']!r} has two entities with id {entity_id!r}")
+        missing = [name for name in _ENTITY_FIELDS[entity["kind"]] if name not in entity]
         if missing:
-            raise ValueError(f"constraint {constraint['kind']!r} needs {', '.join(missing)}")
-        # horizontal and vertical act on one line, or on two points.
-        if constraint["kind"] in ("horizontal", "vertical") and not (
-            "e" in constraint or ("a" in constraint and "b" in constraint)
-        ):
-            raise ValueError(f"constraint {constraint['kind']!r} needs 'e', or 'a' and 'b'")
-        for reference in (
-            constraint.get("a"),
-            constraint.get("b"),
-            constraint.get("e"),
-        ):
-            if reference is not None:
-                check_reference(constraint, reference)
+            raise ValueError(f"{entity['kind']} {entity_id!r} needs {', '.join(missing)}")
+        kinds[entity_id] = entity["kind"]
+    return kinds
+
+
+def _check_constraint(constraint: Constraint, kinds: dict[str, str]) -> None:
+    wanted = CONSTRAINT_FIELDS[constraint["kind"]]
+    missing = [name for name in wanted if name not in constraint]
+    if missing:
+        raise ValueError(f"constraint {constraint['kind']!r} needs {', '.join(missing)}")
+    # horizontal and vertical act on one line, or on two points.
+    if constraint["kind"] in ("horizontal", "vertical") and not (
+        "e" in constraint or ("a" in constraint and "b" in constraint)
+    ):
+        raise ValueError(f"constraint {constraint['kind']!r} needs 'e', or 'a' and 'b'")
+    for reference in (constraint.get("a"), constraint.get("b"), constraint.get("e")):
+        if reference is not None:
+            _check_reference(constraint, reference, kinds)
+
+
+def _check_reference(constraint: Constraint, reference: str, kinds: dict[str, str]) -> None:
+    if reference in PLANE_REFERENCES:
+        return
+    entity_id, _, point = reference.partition(".")
+    if entity_id not in kinds:
+        raise ValueError(
+            f"constraint {constraint['kind']!r} refers to {reference!r}, and there is no "
+            f"entity {entity_id!r}"
+        )
+    if point and point not in _POINTS[kinds[entity_id]]:
+        raise ValueError(
+            f"constraint {constraint['kind']!r} refers to {reference!r}, but a "
+            f"{kinds[entity_id]} has no point {point!r}"
+        )
 
 
 def _round(points: list[Point2]) -> list[list[float]]:

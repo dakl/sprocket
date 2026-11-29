@@ -9,7 +9,7 @@ replay instead of a stored position.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 from build123d import Axis, Compound, Edge, Face, GeomType, ShapeList, Vector, Vertex
@@ -238,6 +238,41 @@ def _starter(op: str) -> Starter:
     raise SelectorError(msg)
 
 
+def _nearest_each(current: ShapeList[Item], step: SelectorStep) -> ShapeList[Item]:
+    picked: list[Item] = []
+    for point in step.get("points", []):
+        found = _nearest(current, point)
+        if not any(is_same(found, other) for other in picked):
+            picked.append(found)
+    return ShapeList[Item](picked)
+
+
+# One selector step: the items so far, the step, what the selector started from
+# and the replay context, to the items it keeps.
+type Step = Callable[[ShapeList[Item], SelectorStep, Starter, Context | None], ShapeList[Item]]
+
+STEPS: dict[str, Step] = {
+    "filter_by": lambda current, step, _s, _c: current.filter_by(AXES[_text(step, "axis")]),
+    "sort_by": lambda current, step, _s, _c: current.sort_by(AXES[_text(step, "axis")]),
+    "slice": lambda current, step, _s, _c: ShapeList[Item](
+        current[step.get("start") : step.get("stop")]
+    ),
+    "first": lambda current, _step, _s, _c: ShapeList[Item]([current[0]]),
+    "last": lambda current, _step, _s, _c: ShapeList[Item]([current[-1]]),
+    "nearest_to": lambda current, step, _s, _c: ShapeList[Item](
+        [_nearest(current, _numbers(step, "point"), step.get("normal"))]
+    ),
+    "at_end": lambda current, step, _s, _c: _at_end(
+        current, _text(step, "axis"), _text(step, "end")
+    ),
+    "new_since": lambda current, step, starter, ctx: _new_since(
+        current, starter, _text(step, "feature"), ctx
+    ),
+    "within": lambda current, step, _s, _c: _within(current, _numbers(step, "box")),
+    "nearest_each": lambda current, step, _s, _c: _nearest_each(current, step),
+}
+
+
 def resolve_selector(shape: Compound, selector: Selector, ctx: Context | None = None) -> list[Item]:
     """The items of `shape` that `selector` picks.
 
@@ -253,37 +288,11 @@ def resolve_selector(shape: Compound, selector: Selector, ctx: Context | None = 
     starter = _starter(steps[0]["op"])
     current = items_of(shape, starter)
     for step in steps[1:]:
-        op = step["op"]
-        if op == "filter_by":
-            current = current.filter_by(AXES[_text(step, "axis")])
-        elif op == "sort_by":
-            current = current.sort_by(AXES[_text(step, "axis")])
-        elif op == "slice":
-            current = ShapeList[Item](current[step.get("start") : step.get("stop")])
-        elif op == "first":
-            current = ShapeList[Item]([current[0]])
-        elif op == "last":
-            current = ShapeList[Item]([current[-1]])
-        elif op == "nearest_to":
-            current = ShapeList[Item](
-                [_nearest(current, _numbers(step, "point"), step.get("normal"))]
-            )
-        elif op == "at_end":
-            current = _at_end(current, _text(step, "axis"), _text(step, "end"))
-        elif op == "new_since":
-            current = _new_since(current, starter, _text(step, "feature"), ctx)
-        elif op == "within":
-            current = _within(current, _numbers(step, "box"))
-        elif op == "nearest_each":
-            picked: list[Item] = []
-            for point in step.get("points", []):
-                found = _nearest(current, point)
-                if not any(is_same(found, other) for other in picked):
-                    picked.append(found)
-            current = ShapeList[Item](picked)
-        else:
-            msg = f"unknown selector op: {op}"
+        apply = STEPS.get(step["op"])
+        if apply is None:
+            msg = f"unknown selector op: {step['op']}"
             raise SelectorError(msg)
+        current = apply(current, step, starter, ctx)
 
     expected = selector.get("expected_count")
     if expected is not None and len(current) != expected:
@@ -356,24 +365,26 @@ def _parse_step(value: JSON) -> SelectorStep:
 
 def selector_json(selector: Selector) -> JSONObject:
     """A selector as the plain JSON object a feature stores."""
-    steps: list[JSON] = []
-    for step in selector["select"]:
-        found: JSONObject = {"op": step["op"]}
-        for key in ("axis", "end", "feature"):
-            if (text := step.get(key)) is not None:
-                found[key] = text
-        for key in ("start", "stop"):
-            if (index := step.get(key)) is not None:
-                found[key] = index
-        for key in ("point", "normal", "box"):
-            if (numbers := step.get(key)) is not None:
-                found[key] = [*numbers]
-        if (points := step.get("points")) is not None:
-            found["points"] = [[*point] for point in points]
-        steps.append(found)
+    steps: list[JSON] = [_step_json(step) for step in selector["select"]]
     result: JSONObject = {"select": steps}
     if "expected_count" in selector:
         result["expected_count"] = selector["expected_count"]
     if "from" in selector:
         result["from"] = selector["from"]
     return result
+
+
+def _step_json(step: SelectorStep) -> JSONObject:
+    found: JSONObject = {"op": step["op"]}
+    for key in ("axis", "end", "feature"):
+        if (text := step.get(key)) is not None:
+            found[key] = text
+    for key in ("start", "stop"):
+        if (index := step.get(key)) is not None:
+            found[key] = index
+    for key in ("point", "normal", "box"):
+        if (numbers := step.get(key)) is not None:
+            found[key] = [*numbers]
+    if (points := step.get("points")) is not None:
+        found["points"] = [[*point] for point in points]
+    return found

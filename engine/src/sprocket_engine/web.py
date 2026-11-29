@@ -37,7 +37,7 @@ from collections.abc import Callable
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 from urllib.parse import parse_qs, urlsplit
 
 from sprocket_engine.document import Document, DocumentError
@@ -130,152 +130,162 @@ class _EventStream:
             self.handler.wfile.flush()
 
 
-def make_handler(app: WebApp) -> Callable[..., SimpleHTTPRequestHandler]:
-    """The request handler class for `app`, serving its viewer folder."""
+class _Handler(SimpleHTTPRequestHandler):
+    """Serves the viewer folder, the part's files, the RPC route and the event stream."""
 
-    class Handler(SimpleHTTPRequestHandler):
-        @override
-        def log_message(self, format: str, *args: object) -> None:
-            pass
+    # make_handler sets it on a subclass: the stdlib builds one handler per
+    # request and passes nothing of ours to it.
+    web_app: ClassVar[WebApp]
 
-        @override
-        def end_headers(self) -> None:
-            # The mesh and the timeline change under a stable URL, so a cached
-            # copy is a stale part.
-            self.send_header("Cache-Control", "no-store")
-            super().end_headers()
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
 
-        def _send_json(self, body: object, status: HTTPStatus = HTTPStatus.OK) -> None:
-            payload = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            _ = self.wfile.write(payload)
+    @override
+    def end_headers(self) -> None:
+        # The mesh and the timeline change under a stable URL, so a cached
+        # copy is a stale part.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
 
-        @override
-        def do_GET(self) -> None:
-            route = self.path.split("?", 1)[0]
-            try:
-                if route == "/part.mesh":
-                    data = app.mesh_bytes()
-                    if data is None:
-                        self.send_error(HTTPStatus.NOT_FOUND, "the document builds to nothing")
-                        return
-                    self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", "application/octet-stream")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    _ = self.wfile.write(data)
-                elif route == "/features.json":
-                    self._send_json(app.features_json())
-                elif route == "/schemas.json":
-                    self._send_json(schemas())
-                elif route == "/export":
-                    self._send_export()
-                elif route == "/events":
-                    if self._is_local_request():
-                        self._stream_events()
-                    else:
-                        self._send_json(
-                            {"error": "requests from other origins are refused"},
-                            HTTPStatus.FORBIDDEN,
-                        )
-                else:
-                    super().do_GET()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
-                self._send_json(
-                    {"error": f"{type(exc).__name__}: {exc}"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
+    def _send_json(self, body: object, status: HTTPStatus = HTTPStatus.OK) -> None:
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        _ = self.wfile.write(payload)
 
-        def _send_export(self) -> None:
-            kind = parse_qs(urlsplit(self.path).query).get("format", [""])[0]
-            if not self._is_local_request():
-                self._send_json(
-                    {"error": "requests from other origins are refused"},
-                    HTTPStatus.FORBIDDEN,
-                )
-            elif kind not in EXPORT_TYPES:
-                self._send_json(
-                    {"error": f"format must be one of {', '.join(EXPORT_TYPES)}"},
-                    HTTPStatus.BAD_REQUEST,
-                )
-            else:
-                try:
-                    data, name = app.export_bytes(kind)
-                except DocumentError as exc:
-                    self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+    @override
+    def do_GET(self) -> None:
+        route = self.path.split("?", 1)[0]
+        try:
+            if route == "/part.mesh":
+                data = self.web_app.mesh_bytes()
+                if data is None:
+                    self.send_error(HTTPStatus.NOT_FOUND, "the document builds to nothing")
                     return
                 self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", EXPORT_TYPES[kind])
-                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 _ = self.wfile.write(data)
-
-        def _is_local_request(self) -> bool:
-            """Refuses requests from other web pages.
-
-            Anything on this machine can reach 127.0.0.1, including a page open
-            in the user's browser, and a POST with a plain-text body needs no
-            permission from the server. The Host check stops DNS rebinding and
-            the Origin check stops a cross-site page. A script with no Origin
-            header, such as curl or a test, is the user's own process.
-            """
-            address = self.server.server_address
-            port: object = address[1] if isinstance(address, tuple) else None
-            local = {f"127.0.0.1:{port}", f"localhost:{port}"}
-            origin = self.headers.get("Origin")
-            return self.headers.get("Host") in local and (
-                origin is None or origin.removeprefix("http://") in local
+            elif route == "/features.json":
+                self._send_json(self.web_app.features_json())
+            elif route == "/schemas.json":
+                self._send_json(schemas())
+            elif route == "/export":
+                self._send_export()
+            elif route == "/events":
+                if self._is_local_request():
+                    self._stream_events()
+                else:
+                    self._send_json(
+                        {"error": "requests from other origins are refused"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+            else:
+                super().do_GET()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
+            self._send_json(
+                {"error": f"{type(exc).__name__}: {exc}"},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
             )
 
-        def do_POST(self) -> None:
-            if not self._is_local_request():
-                self._send_json(
-                    {"error": "requests from other origins are refused"},
-                    HTTPStatus.FORBIDDEN,
-                )
-                return
-            route = self.path.split("?", 1)[0]
-            length = int(self.headers.get("Content-Length") or 0)
+    def _send_export(self) -> None:
+        kind = parse_qs(urlsplit(self.path).query).get("format", [""])[0]
+        if not self._is_local_request():
+            self._send_json(
+                {"error": "requests from other origins are refused"},
+                HTTPStatus.FORBIDDEN,
+            )
+        elif kind not in EXPORT_TYPES:
+            self._send_json(
+                {"error": f"format must be one of {', '.join(EXPORT_TYPES)}"},
+                HTTPStatus.BAD_REQUEST,
+            )
+        else:
             try:
-                body = parse_json(self.rfile.read(length) or b"{}")
-            except json.JSONDecodeError as exc:
-                self._send_json({"error": f"not valid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+                data, name = self.web_app.export_bytes(kind)
+            except DocumentError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
                 return
-            try:
-                if route == "/rpc":
-                    response = handle_line(app.daemon, json.dumps(body).encode())
-                    self._send_json(response if response is not None else {})
-                else:
-                    self._send_json({"error": f"no route {route}"}, HTTPStatus.NOT_FOUND)
-            except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
-                self._send_json(
-                    {"error": f"{type(exc).__name__}: {exc}"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-
-        def _stream_events(self) -> None:
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Type", EXPORT_TYPES[kind])
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            stream = _EventStream(self)
-            app.daemon.add_client(stream)
-            try:
-                # Tells the browser the stream is live, and lets it read the
-                # current revision without a second request.
-                stream.write(f": connected at revision {app.document.revision}\n\n")
-                while True:
-                    time.sleep(HEARTBEAT_SECONDS)
-                    stream.write(": ping\n\n")
-            except OSError:
-                pass
-            finally:
-                app.daemon.remove_client(stream)
+            _ = self.wfile.write(data)
+
+    def _is_local_request(self) -> bool:
+        """Refuses requests from other web pages.
+
+        Anything on this machine can reach 127.0.0.1, including a page open
+        in the user's browser, and a POST with a plain-text body needs no
+        permission from the server. The Host check stops DNS rebinding and
+        the Origin check stops a cross-site page. A script with no Origin
+        header, such as curl or a test, is the user's own process.
+        """
+        address = self.server.server_address
+        port: object = address[1] if isinstance(address, tuple) else None
+        local = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in local and (
+            origin is None or origin.removeprefix("http://") in local
+        )
+
+    def do_POST(self) -> None:
+        if not self._is_local_request():
+            self._send_json(
+                {"error": "requests from other origins are refused"},
+                HTTPStatus.FORBIDDEN,
+            )
+            return
+        route = self.path.split("?", 1)[0]
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = parse_json(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError as exc:
+            self._send_json({"error": f"not valid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            if route == "/rpc":
+                response = handle_line(self.web_app.daemon, json.dumps(body).encode())
+                self._send_json(response if response is not None else {})
+            else:
+                self._send_json({"error": f"no route {route}"}, HTTPStatus.NOT_FOUND)
+        except Exception as exc:  # noqa: BLE001  # any failure reaches the browser as a 500 with its text
+            self._send_json(
+                {"error": f"{type(exc).__name__}: {exc}"},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+
+    def _stream_events(self) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        stream = _EventStream(self)
+        self.web_app.daemon.add_client(stream)
+        try:
+            # Tells the browser the stream is live, and lets it read the
+            # current revision without a second request.
+            stream.write(f": connected at revision {self.web_app.document.revision}\n\n")
+            while True:
+                time.sleep(HEARTBEAT_SECONDS)
+                stream.write(": ping\n\n")
+        except OSError:
+            pass
+        finally:
+            self.web_app.daemon.remove_client(stream)
+
+
+def make_handler(app: WebApp) -> Callable[..., SimpleHTTPRequestHandler]:
+    """The request handler class for `app`, serving its viewer folder."""
+
+    class Handler(_Handler):
+        web_app: ClassVar[WebApp] = app
 
     # The stdlib's own way to give the handler its folder.
     return functools.partial(Handler, directory=str(app.viewer_dir))

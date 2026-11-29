@@ -190,49 +190,55 @@ class _Build:
         axis_ends = {name: system.add_fixed_point(*along) for name, along in AXES.items()}
         for entity in self.sketch["entities"]:
             for name in POINTS[entity["kind"]]:
-                reference = f"{entity['id']}.{name}"
-                x, y = point_of(self.sketch, reference)
-                # A projected reference is locked where its source put it.
-                if entity.get("reference"):
-                    self.points[reference] = system.add_fixed_point(x, y)
-                    continue
-                self.points[reference] = system.add_point(x, y)
-                if reference in pinned:
-                    _ = system.fix_point(self.points[reference], x, y)
+                self._add_point(entity, f"{entity['id']}.{name}", pinned)
         for name, end in axis_ends.items():
             self.lines[name] = system.add_line(self.points[ORIGIN], end)
         for entity in self.sketch["entities"]:
-            entity_id = entity["id"]
+            self._add_curve(entity)
 
-            def at(name: PointName, entity_id: str = entity_id) -> PointId:
-                return self.points[f"{entity_id}.{name}"]
+    def _add_point(self, entity: Entity, reference: str, pinned: list[str]) -> None:
+        system = self.system
+        x, y = point_of(self.sketch, reference)
+        # A projected reference is locked where its source put it.
+        if entity.get("reference"):
+            self.points[reference] = system.add_fixed_point(x, y)
+            return
+        self.points[reference] = system.add_point(x, y)
+        if reference in pinned:
+            _ = system.fix_point(self.points[reference], x, y)
 
-            if entity["kind"] == "line":
-                self.lines[entity_id] = system.add_line(at("p0"), at("p1"))
-                continue
-            radius = entity_number(entity, "r")
-            self.radii[entity_id] = system.add_param(radius)
-            if entity["kind"] == "circle":
-                self.circles[entity_id] = system.add_circle(at("c"), self.radii[entity_id])
-                if entity.get("reference"):
-                    _ = system.set_circle_radius(self.circles[entity_id], radius)
-                continue
-            # planegcs runs an arc counter-clockwise from start to end and
-            # wants the end angle above the start angle.
-            start = entity_number(entity, "a0")
-            end = entity_number(entity, "a1")
-            while end <= start:
-                end += TWO_PI
-            # add_arc adds the arc rules itself. A second arc_rules call makes
-            # every arc redundant, and the diagnosis then runs a slow search.
-            self.arcs[entity_id] = system.add_arc(
-                at("c"),
-                at("p0"),
-                at("p1"),
-                self.radii[entity_id],
-                system.add_param(start),
-                system.add_param(end),
-            )
+    def _add_curve(self, entity: Entity) -> None:
+        system, entity_id = self.system, entity["id"]
+
+        def at(name: PointName) -> PointId:
+            return self.points[f"{entity_id}.{name}"]
+
+        if entity["kind"] == "line":
+            self.lines[entity_id] = system.add_line(at("p0"), at("p1"))
+            return
+        radius = entity_number(entity, "r")
+        self.radii[entity_id] = system.add_param(radius)
+        if entity["kind"] == "circle":
+            self.circles[entity_id] = system.add_circle(at("c"), self.radii[entity_id])
+            if entity.get("reference"):
+                _ = system.set_circle_radius(self.circles[entity_id], radius)
+            return
+        # planegcs runs an arc counter-clockwise from start to end and
+        # wants the end angle above the start angle.
+        start = entity_number(entity, "a0")
+        end = entity_number(entity, "a1")
+        while end <= start:
+            end += TWO_PI
+        # add_arc adds the arc rules itself. A second arc_rules call makes
+        # every arc redundant, and the diagnosis then runs a slow search.
+        self.arcs[entity_id] = system.add_arc(
+            at("c"),
+            at("p0"),
+            at("p1"),
+            self.radii[entity_id],
+            system.add_param(start),
+            system.add_param(end),
+        )
 
     def _tangent(self, a: Entity, b: Entity) -> ConstraintTag | None:
         s, kinds = self.system, (a["kind"], b["kind"])
@@ -279,79 +285,109 @@ class _Build:
         _ = _require(self.sketch, entity_id, "line")
         return self.lines[entity_id]
 
+    def _point(self, constraint: Constraint, key: Literal["a", "b"]) -> PointId:
+        return self.points[_field(constraint, key)]
+
     def _constraint_tags(self, constraint: Constraint) -> list[ConstraintTag]:
-        s, kind = self.system, constraint["kind"]
-        sketch, points = self.sketch, self.points
+        kinds: dict[str, Callable[[Constraint], list[ConstraintTag]]] = {
+            "coincident": self._coincident,
+            "point_on": self._point_on,
+            "horizontal": self._orientation,
+            "vertical": self._orientation,
+            "parallel": self._line_pair,
+            "perpendicular": self._line_pair,
+            "tangent": lambda c: [self._curve_pair(c, self._tangent)],
+            "equal": lambda c: [self._curve_pair(c, self._equal)],
+            "fix": self._fix,
+            "symmetric": self._symmetric,
+            "distance": self._distance,
+            "distance_x": self._distance_along,
+            "distance_y": self._distance_along,
+            "radius": self._size,
+            "diameter": self._size,
+            "angle": self._angle,
+        }
+        tags = kinds.get(constraint["kind"])
+        if tags is None:
+            raise ValueError(f"unknown constraint kind '{constraint['kind']}'")
+        return tags(constraint)
 
-        def a() -> str:
-            return _field(constraint, "a")
+    def _coincident(self, constraint: Constraint) -> list[ConstraintTag]:
+        return [self.system.coincident(self._point(constraint, "a"), self._point(constraint, "b"))]
 
-        def b() -> str:
-            return _field(constraint, "b")
+    def _point_on(self, constraint: Constraint) -> list[ConstraintTag]:
+        s, point, on = self.system, self._point(constraint, "a"), _field(constraint, "b")
+        if on in AXES:
+            return [s.point_on_line(point, self.lines[on])]
+        curve = _require(self.sketch, on, "line", "circle", "arc")
+        if curve["kind"] == "line":
+            return [s.point_on_line(point, self.lines[curve["id"]])]
+        if curve["kind"] == "circle":
+            return [s.point_on_circle(point, self.circles[curve["id"]])]
+        return [s.point_on_arc(point, self.arcs[curve["id"]])]
 
-        def e() -> str:
-            return _field(constraint, "e")
+    def _orientation(self, constraint: Constraint) -> list[ConstraintTag]:
+        """Horizontal or vertical: one line, or the line between two points."""
+        s, horizontal = self.system, constraint["kind"] == "horizontal"
+        if "e" in constraint:
+            line = self._line(_field(constraint, "e"))
+            return [s.horizontal(line) if horizontal else s.vertical(line)]
+        first, second = self._point(constraint, "a"), self._point(constraint, "b")
+        return [
+            s.horizontal_points(first, second) if horizontal else s.vertical_points(first, second)
+        ]
 
-        if kind == "coincident":
-            return [s.coincident(points[a()], points[b()])]
-        if kind == "point_on":
-            if b() in AXES:
-                return [s.point_on_line(points[a()], self.lines[b()])]
-            curve = _require(sketch, b(), "line", "circle", "arc")
-            if curve["kind"] == "line":
-                return [s.point_on_line(points[a()], self.lines[curve["id"]])]
-            if curve["kind"] == "circle":
-                return [s.point_on_circle(points[a()], self.circles[curve["id"]])]
-            return [s.point_on_arc(points[a()], self.arcs[curve["id"]])]
-        if kind in ("horizontal", "vertical"):
-            if "e" in constraint:
-                line = self._line(e())
-                return [s.horizontal(line) if kind == "horizontal" else s.vertical(line)]
-            first, second = points[a()], points[b()]
+    def _line_pair(self, constraint: Constraint) -> list[ConstraintTag]:
+        """Parallel or perpendicular."""
+        s = self.system
+        first = self._line(_field(constraint, "a"))
+        second = self._line(_field(constraint, "b"))
+        if constraint["kind"] == "parallel":
+            return [s.parallel(first, second)]
+        return [s.perpendicular(first, second)]
+
+    def _symmetric(self, constraint: Constraint) -> list[ConstraintTag]:
+        line = self._line(_field(constraint, "e"))
+        return [
+            self.system.symmetric_line(
+                self._point(constraint, "a"), self._point(constraint, "b"), line
+            )
+        ]
+
+    def _distance(self, constraint: Constraint) -> list[ConstraintTag]:
+        return [
+            self.system.set_p2p_distance(
+                self._point(constraint, "a"), self._point(constraint, "b"), _value(constraint)
+            )
+        ]
+
+    def _distance_along(self, constraint: Constraint) -> list[ConstraintTag]:
+        """distance_x or distance_y: the gap along one axis."""
+        s = self.system
+        axis = 0 if constraint["kind"] == "distance_x" else 1
+        first = s.get_point_param_ids(self._point(constraint, "a"))[axis]
+        second = s.get_point_param_ids(self._point(constraint, "b"))[axis]
+        return [s.difference(first, second, s.add_fixed_param(_value(constraint)))]
+
+    def _size(self, constraint: Constraint) -> list[ConstraintTag]:
+        """Radius or diameter of a circle or an arc."""
+        s, radius = self.system, constraint["kind"] == "radius"
+        entity = _require(self.sketch, _field(constraint, "e"), "circle", "arc")
+        value = _value(constraint)
+        if entity["kind"] == "circle":
+            circle = self.circles[entity["id"]]
             return [
-                s.horizontal_points(first, second)
-                if kind == "horizontal"
-                else s.vertical_points(first, second)
+                s.set_circle_radius(circle, value)
+                if radius
+                else s.set_circle_diameter(circle, value)
             ]
-        if kind in ("parallel", "perpendicular"):
-            first, second = self._line(a()), self._line(b())
-            return [
-                s.parallel(first, second) if kind == "parallel" else s.perpendicular(first, second)
-            ]
-        if kind == "tangent":
-            return [self._curve_pair(constraint, self._tangent)]
-        if kind == "equal":
-            return [self._curve_pair(constraint, self._equal)]
-        if kind == "fix":
-            return self._fix(constraint)
-        if kind == "symmetric":
-            line = self._line(e())
-            return [s.symmetric_line(points[a()], points[b()], line)]
-        if kind == "distance":
-            return [s.set_p2p_distance(points[a()], points[b()], _value(constraint))]
-        if kind in ("distance_x", "distance_y"):
-            axis = 0 if kind == "distance_x" else 1
-            first = s.get_point_param_ids(points[a()])[axis]
-            second = s.get_point_param_ids(points[b()])[axis]
-            return [s.difference(first, second, s.add_fixed_param(_value(constraint)))]
-        if kind in ("radius", "diameter"):
-            entity = _require(sketch, e(), "circle", "arc")
-            value = _value(constraint)
-            if entity["kind"] == "circle":
-                circle = self.circles[entity["id"]]
-                return [
-                    s.set_circle_radius(circle, value)
-                    if kind == "radius"
-                    else s.set_circle_diameter(circle, value)
-                ]
-            arc = self.arcs[entity["id"]]
-            return [
-                s.set_arc_radius(arc, value) if kind == "radius" else s.set_arc_diameter(arc, value)
-            ]
-        if kind == "angle":
-            first, second = self._line(a()), self._line(b())
-            return [s.set_l2l_angle(first, second, math.radians(_value(constraint)))]
-        raise ValueError(f"unknown constraint kind '{kind}'")
+        arc = self.arcs[entity["id"]]
+        return [s.set_arc_radius(arc, value) if radius else s.set_arc_diameter(arc, value)]
+
+    def _angle(self, constraint: Constraint) -> list[ConstraintTag]:
+        first = self._line(_field(constraint, "a"))
+        second = self._line(_field(constraint, "b"))
+        return [self.system.set_l2l_angle(first, second, math.radians(_value(constraint)))]
 
     def _fix(self, constraint: Constraint) -> list[ConstraintTag]:
         """A point is fixed where it is.

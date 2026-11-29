@@ -10,7 +10,7 @@ from golden_support import document
 
 from sprocket_engine import cache
 from sprocket_engine.cache import BrepCache, default_cache_dir, prune
-from sprocket_engine.cli import _build_document
+from sprocket_engine.cli import Outputs, _build_document
 from sprocket_engine.replay import replay
 
 DAY = 24 * 3600
@@ -39,7 +39,7 @@ def test_a_build_without_a_cache_dir_writes_nothing_beside_the_document(tmp_path
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps(document("rect_extrude")))
 
-    ok, output, _ = _build_document(path, None, None, None)
+    ok, output, _ = _build_document(path, Outputs(), None)
 
     assert ok, output
     assert sorted(p.name for p in tmp_path.iterdir()) == ["part.sprocket"]

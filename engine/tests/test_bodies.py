@@ -11,7 +11,7 @@ from build123d import Mesher, import_step
 from conftest import Client, Payload, running
 from mcp import ClientSession
 
-from sprocket_engine.cli import _build_document
+from sprocket_engine.cli import Outputs, _build_document
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import write_3mf, write_step, write_stl_dir
 from sprocket_engine.mesh import NO_COLOUR, export_mesh
@@ -247,7 +247,7 @@ def test_cli_build_reports_bodies_and_writes_3mf(tmp_path: Path) -> None:
     path = tmp_path / "two.sprocket"
     path.write_text(json.dumps({"features": CASE, "bodies": SETTINGS}))
     ok, output, _ = _build_document(
-        path, None, None, tmp_path / "cache", three_mf=tmp_path / "two.3mf"
+        path, Outputs(three_mf=tmp_path / "two.3mf"), tmp_path / "cache"
     )
     assert ok, output
     assert "2 bodies: Case, Lid" in output

@@ -745,29 +745,55 @@ class _Handler(socketserver.StreamRequestHandler):
 def handle_line(daemon: Daemon, line: bytes) -> Reply | None:
     """Answer one JSON-RPC request line, or None for a notification."""
     try:
-        request = parse_json(line)
-    except json.JSONDecodeError as exc:
-        return _error(None, PARSE_ERROR, f"not valid JSON: {exc}")
-    if not isinstance(request, dict):
-        return _error(None, INVALID_REQUEST, "a request must be a JSON object")
-
-    request_id = request.get("id")
-    method = request.get("method")
-    params = request.get("params", {})
-    if not isinstance(params, dict):
-        return _error(request_id, INVALID_PARAMS, "'params' must be a JSON object")
-
-    handler = METHODS.get(method) if isinstance(method, str) else None
-    if handler is None:
-        return _error(request_id, METHOD_NOT_FOUND, f"no method {method!r} (try list_methods)")
-
+        request_id, method, handler, params = _parse_request(line)
+    except _RefusedError as refused:
+        return refused.reply
     try:
         if method in UNLOCKED:
             result = handler(daemon, params)
         else:
             with daemon.lock:
                 result = handler(daemon, params)
-    except StaleRevisionError as exc:
+    except Exception as exc:  # noqa: BLE001  # each kind is answered in _call_error
+        return _call_error(daemon, request_id, exc)
+    if request_id is None:  # a notification, no reply expected
+        return None
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+class _RefusedError(Exception):
+    """A request refused before its method runs, with the error reply to send."""
+
+    def __init__(self, reply: Reply) -> None:
+        super().__init__(reply)
+        self.reply: Reply = reply
+
+
+def _parse_request(line: bytes) -> tuple[JSON, str, "Method", JSONObject]:
+    """The request's id, method name, handler and params, or _RefusedError."""
+    try:
+        request = parse_json(line)
+    except json.JSONDecodeError as exc:
+        raise _RefusedError(_error(None, PARSE_ERROR, f"not valid JSON: {exc}")) from exc
+    if not isinstance(request, dict):
+        raise _RefusedError(_error(None, INVALID_REQUEST, "a request must be a JSON object"))
+
+    request_id = request.get("id")
+    method = request.get("method")
+    params = request.get("params", {})
+    if not isinstance(params, dict):
+        raise _RefusedError(_error(request_id, INVALID_PARAMS, "'params' must be a JSON object"))
+    handler = METHODS.get(method) if isinstance(method, str) else None
+    if handler is None or not isinstance(method, str):
+        raise _RefusedError(
+            _error(request_id, METHOD_NOT_FOUND, f"no method {method!r} (try list_methods)")
+        )
+    return request_id, method, handler, params
+
+
+def _call_error(daemon: Daemon, request_id: JSON, exc: Exception) -> Reply:
+    """The error reply for a method that raised `exc`. Call it inside the except block."""
+    if isinstance(exc, StaleRevisionError):
         return _error(
             request_id,
             STALE_REVISION,
@@ -778,23 +804,18 @@ def handle_line(daemon: Daemon, line: bytes) -> Reply | None:
                 "document": _document_state(daemon),
             },
         )
-    except DocumentError as exc:
+    if isinstance(exc, DocumentError):
         return _error(request_id, DOCUMENT_ERROR, str(exc))
-    except (TypeError, ValueError, KeyError) as exc:
+    if isinstance(exc, (TypeError, ValueError, KeyError)):
         return _error(request_id, INVALID_PARAMS, f"{type(exc).__name__}: {exc}")
-    except Exception as exc:  # noqa: BLE001
-        # A geometry kernel failure must not take the daemon down with it: the
-        # user still has a document open, and the next edit may well build.
-        return _error(
-            request_id,
-            BUILD_ERROR,
-            f"{type(exc).__name__}: {exc}",
-            data={"traceback": traceback.format_exc(limit=6)},
-        )
-
-    if request_id is None:  # a notification, no reply expected
-        return None
-    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+    # A geometry kernel failure must not take the daemon down with it: the
+    # user still has a document open, and the next edit may well build.
+    return _error(
+        request_id,
+        BUILD_ERROR,
+        f"{type(exc).__name__}: {exc}",
+        data={"traceback": traceback.format_exc(limit=6)},
+    )
 
 
 @dataclass
@@ -1441,8 +1462,7 @@ def _preview_feature(daemon: Daemon, params: JSONObject) -> Reply:
         document.features,
         document.rollback_index,
         document.parameters,
-        document.revision,
-        [],
+        revision=document.revision,
     )
     index = _optional_int(params, "index")
     index = trial.rollback_index if index is None else index
@@ -2161,8 +2181,7 @@ def _render_view(daemon: Daemon, params: JSONObject) -> Reply:
         daemon.session.require_shape(),
         Path(path),
         camera=_camera(params),
-        width=640 if width is None else width,
-        height=480 if height is None else height,
+        size=(640 if width is None else width, 480 if height is None else height),
         highlight=highlight,
     )
 

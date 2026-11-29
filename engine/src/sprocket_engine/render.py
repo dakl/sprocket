@@ -167,9 +167,9 @@ def _resolve_highlight(handles: Sequence[JSON] | None, face_count: int) -> set[i
 def render_png(
     shape: Compound,
     path: Path,
+    *,
     camera: str | Sequence[float] = "iso",
-    width: int = 640,
-    height: int = 480,
+    size: tuple[int, int] = (640, 480),
     highlight: Sequence[JSON] | None = None,
 ) -> Rendered:
     """Renders `shape` to a PNG and returns what it drew.
@@ -178,6 +178,7 @@ def render_png(
     compared for correctness, but "this many triangles, this projected size,
     these faces highlighted" can.
     """
+    width, height = size
     if not (MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE):
         raise RenderError(f"width and height must be between {MIN_SIDE} and {MAX_SIDE}")
 
@@ -230,11 +231,12 @@ def render_png(
         a, b, c = (whole(triangles, index, corner) for corner in range(3))
         base = HIGHLIGHT_COLOUR if flag(triangle_is_highlighted, index) else PART_COLOUR
         _raster_triangle(
-            colour,
-            z_buffer,
-            np.array([number(screen_x, a), number(screen_x, b), number(screen_x, c)]),
-            np.array([number(screen_y, a), number(screen_y, b), number(screen_y, c)]),
-            np.array([number(depth, a), number(depth, b), number(depth, c)]),
+            (colour, z_buffer),
+            (
+                np.array([number(screen_x, a), number(screen_x, b), number(screen_x, c)]),
+                np.array([number(screen_y, a), number(screen_y, b), number(screen_y, c)]),
+                np.array([number(depth, a), number(depth, b), number(depth, c)]),
+            ),
             _shade(row(vertices, a), row(vertices, b), row(vertices, c), light),
             base,
         )
@@ -277,20 +279,22 @@ def _shade(a: Vector3, b: Vector3, c: Vector3, light: Vector3) -> float:
 
 
 def _raster_triangle(
-    colour: Image,
-    z_buffer: Image,
-    xs: Vector3,
-    ys: Vector3,
-    zs: Vector3,
+    canvas: tuple[Image, Image],
+    screen: tuple[Vector3, Vector3, Vector3],
     shade: float,
     base: Colour,
 ) -> None:
     """One triangle, depth-tested per pixel.
 
+    `canvas` is the colour image and its depth buffer. `screen` is the three
+    corners' screen x, screen y and depth, one array of three each.
+
     Barycentric rather than scanline: the same three weights give both the
     inside test and the interpolated depth, and it stays correct for a
     triangle of any orientation without a special case per edge.
     """
+    colour, z_buffer = canvas
+    xs, ys, zs = screen
     height, width = size(z_buffer, 0), size(z_buffer, 1)
     min_x = max(math.floor(float(np.min(xs))), 0)
     max_x = min(math.ceil(float(np.max(xs))), width - 1)

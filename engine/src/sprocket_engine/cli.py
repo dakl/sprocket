@@ -14,9 +14,14 @@ request per line instead of re-launching `build` on every op edit.
 import argparse
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from build123d import Compound
 
 from sprocket_engine.cache import default_cache_dir
+from sprocket_engine.context import Body
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import (
     ExportError,
@@ -26,9 +31,12 @@ from sprocket_engine.export import (
     write_stl_dir,
 )
 from sprocket_engine.mesh import MeshHeader, export_mesh
-from sprocket_engine.model import JSON, parse_json
+from sprocket_engine.model import JSON, JSONObject, parse_json
 from sprocket_engine.ops import REGISTRY
 from sprocket_engine.replay import build_shape, failed_feature, with_settings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _out(text: str) -> None:
@@ -193,30 +201,42 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+    commands: dict[str, Callable[[argparse.Namespace], int]] = {
+        "build": _build,
+        "serve": lambda _args: _serve(),
+        "daemon": _daemon,
+        "web": _web,
+        "schemas": lambda _args: _schemas(),
+        "mcp": _mcp,
+    }
     command: object = getattr(args, "command", None)
-    if command == "build":
-        return _build(args)
-    if command == "serve":
-        return _serve()
-    if command == "daemon":
-        return _daemon(args)
-    if command == "web":
-        return _web(args)
-    if command == "schemas":
-        return _schemas()
-    if command == "mcp":
-        return _mcp(args)
-    return 1
+    handler = commands.get(command) if isinstance(command, str) else None
+    return handler(args) if handler else 1
+
+
+@dataclass(frozen=True)
+class Outputs:
+    """The files one build writes. Any of them may be left out."""
+
+    step: Path | None = None
+    stl: Path | None = None
+    mesh: Path | None = None
+    stl_dir: Path | None = None
+    three_mf: Path | None = None
+
+    def any(self) -> bool:
+        """Whether the build writes anything at all."""
+        return any((self.step, self.stl, self.mesh, self.stl_dir, self.three_mf))
+
+    def clear(self) -> None:
+        """Deletes the single-file exports, so none is left from before a rollback."""
+        for path in (self.step, self.stl, self.mesh):
+            if path and path.exists():
+                path.unlink()
 
 
 def _build_document(
-    document_path: Path,
-    step: Path | None,
-    stl: Path | None,
-    cache_dir: Path | None,
-    mesh: Path | None = None,
-    stl_dir: Path | None = None,
-    three_mf: Path | None = None,
+    document_path: Path, outputs: Outputs, cache_dir: Path | None
 ) -> tuple[bool, str, str | None]:
     """Replays one document and exports it.
 
@@ -252,9 +272,7 @@ def _build_document(
     if result is None:
         # rollback_index=0: a valid empty document, not a failure. Clear any
         # stale export from before the rollback instead of leaving it behind.
-        for path in (step, stl, mesh):
-            if path and Path(path).exists():
-                Path(path).unlink()
+        outputs.clear()
         return True, "replayed ok: empty document", failed_id
 
     bodies = with_settings(context.bodies, {**document.bodies})
@@ -262,47 +280,55 @@ def _build_document(
     if failed_id:
         messages.append(f"feature {failed_id!r} no longer builds, showing the part before it")
     try:
-        if step:
-            write_step(result, step, bodies)
-            messages.append(f"wrote {step}")
-        if stl:
-            write_stl(result, stl)
-            messages.append(f"wrote {stl}")
-        if stl_dir:
-            messages.extend(f"wrote {path}" for path in write_stl_dir(bodies, stl_dir))
-        if three_mf:
-            write_3mf(bodies, three_mf)
-            messages.append(f"wrote {three_mf}")
-        header: MeshHeader | None = (
-            export_mesh(result, Path(mesh), document.appearances, bodies) if mesh else None
-        )
+        messages.extend(_export(result, bodies, document.appearances, outputs))
     except ExportError as exc:
         return False, f"error: {exc}", failed_id
     except OSError as exc:
         filename: object = getattr(exc, "filename", None)
         return False, f"error: cannot write {filename}: {exc.strerror}", failed_id
-    if header:
-        counts = header["counts"]
-        messages.append(
-            f"wrote {mesh} ({counts['faces']} faces, {counts['triangles']} triangles, "
-            f"{counts['edges']} edges)"
-        )
     if len(bodies) > 1:
         messages.append(f"{len(bodies)} bodies: {', '.join(body.name for body in bodies)}")
-    if not any((step, stl, mesh, stl_dir, three_mf)):
+    if not outputs.any():
         messages.append(f"replayed ok: volume={result.volume:.3f} mm^3")
     return True, "\n".join(messages), failed_id
 
 
+def _export(
+    result: Compound, bodies: list[Body], appearances: list[JSONObject], outputs: Outputs
+) -> list[str]:
+    """Writes each file `outputs` names and says what it wrote, one line each."""
+    messages: list[str] = []
+    if outputs.step:
+        write_step(result, outputs.step, bodies)
+        messages.append(f"wrote {outputs.step}")
+    if outputs.stl:
+        write_stl(result, outputs.stl)
+        messages.append(f"wrote {outputs.stl}")
+    if outputs.stl_dir:
+        messages.extend(f"wrote {path}" for path in write_stl_dir(bodies, outputs.stl_dir))
+    if outputs.three_mf:
+        write_3mf(bodies, outputs.three_mf)
+        messages.append(f"wrote {outputs.three_mf}")
+    if outputs.mesh:
+        header: MeshHeader = export_mesh(result, outputs.mesh, appearances, bodies)
+        counts = header["counts"]
+        messages.append(
+            f"wrote {outputs.mesh} ({counts['faces']} faces, {counts['triangles']} triangles, "
+            f"{counts['edges']} edges)"
+        )
+    return messages
+
+
 def _build(args: argparse.Namespace) -> int:
+    outputs = Outputs(
+        step=_path(args, "step"),
+        stl=_path(args, "stl"),
+        mesh=_path(args, "mesh"),
+        stl_dir=_path(args, "stl_dir"),
+        three_mf=_path(args, "three_mf"),
+    )
     success, output, _ = _build_document(
-        _required_path(args, "document"),
-        _path(args, "step"),
-        _path(args, "stl"),
-        _path(args, "cache_dir"),
-        _path(args, "mesh"),
-        _path(args, "stl_dir"),
-        _path(args, "three_mf"),
+        _required_path(args, "document"), outputs, _path(args, "cache_dir")
     )
     if not success:
         _err(output)
@@ -336,12 +362,13 @@ def _serve() -> int:
             continue
         try:
             request = parse_json(line)
+            outputs = Outputs(
+                step=_request_path(request, "step"),
+                stl=_request_path(request, "stl"),
+                mesh=_request_path(request, "mesh"),
+            )
             success, output, failed_id = _build_document(
-                _document_path(request),
-                _request_path(request, "step"),
-                _request_path(request, "stl"),
-                _request_path(request, "cache_dir"),
-                _request_path(request, "mesh"),
+                _document_path(request), outputs, _request_path(request, "cache_dir")
             )
         except Exception as exc:  # noqa: BLE001
             success, output, failed_id = False, f"error: {exc}", None

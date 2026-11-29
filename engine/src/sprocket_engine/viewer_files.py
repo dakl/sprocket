@@ -92,30 +92,7 @@ def features_summary(
         }
         active = index < document.rollback_index
         if feature.get("type") == "sketch":
-            # A sketch with projected references is drawn as the build
-            # solved it around them.
-            raw_id = raw.get("id")
-            built = (
-                ctx.features.get(raw_id) if ctx is not None and isinstance(raw_id, str) else None
-            )
-            if built is not None and has_references(built):
-                feature = built
-                entry["resolved"] = built
-            entry["plane"] = _drawable_plane(feature.get("plane"), ctx)
-            sketch = sketch_feature(feature)
-            if feature.get("patterns") and sketch is not None:
-                # Pattern copies to draw. The sketcher edits only the originals.
-                with contextlib.suppress(Exception):
-                    entry["entities"] = sketch_entities(sketch)
-            # Only a polygon has corners the viewer can drag.
-            if "polygon" in feature:
-                entry["polygon"] = feature["polygon"]
-            try:
-                entry["regions"] = _profiles(sketch) if sketch is not None else []
-            except Exception:  # noqa: BLE001
-                # A sketch the engine cannot read has no regions to show. The
-                # timeline still has to list it so it can be fixed.
-                entry["regions"] = []
+            feature = _add_sketch(entry, raw, feature, ctx)
         if active and ctx is not None:
             _add_threads(entry, feature, ctx)
         construct = construct_feature(feature)
@@ -127,6 +104,35 @@ def features_summary(
             entry["failed"] = True
         entries.append(entry)
     return entries
+
+
+def _add_sketch(
+    entry: dict[str, object], raw: JSONObject, feature: JSONObject, ctx: Context | None
+) -> JSONObject:
+    """Adds what the viewer draws for a sketch, and returns the feature to draw."""
+    # A sketch with projected references is drawn as the build
+    # solved it around them.
+    raw_id = raw.get("id")
+    built = ctx.features.get(raw_id) if ctx is not None and isinstance(raw_id, str) else None
+    if built is not None and has_references(built):
+        feature = built
+        entry["resolved"] = built
+    entry["plane"] = _drawable_plane(feature.get("plane"), ctx)
+    sketch = sketch_feature(feature)
+    if feature.get("patterns") and sketch is not None:
+        # Pattern copies to draw. The sketcher edits only the originals.
+        with contextlib.suppress(Exception):
+            entry["entities"] = sketch_entities(sketch)
+    # Only a polygon has corners the viewer can drag.
+    if "polygon" in feature:
+        entry["polygon"] = feature["polygon"]
+    try:
+        entry["regions"] = _profiles(sketch) if sketch is not None else []
+    except Exception:  # noqa: BLE001
+        # A sketch the engine cannot read has no regions to show. The
+        # timeline still has to list it so it can be fixed.
+        entry["regions"] = []
+    return feature
 
 
 def cosmetic_threads(feature: JSONObject, ctx: Context) -> list[ThreadJson]:
