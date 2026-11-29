@@ -294,7 +294,7 @@ class Document:
         # "select": <selector>}].
         self.appearances = list(appearances or [])
         # Settings per body, keyed by body id:
-        # {"name", "color", "visible", "ghost", "material"}.
+        # {"name", "color", "visible", "ghost", "material", "group"}.
         self.bodies = dict(bodies or {})
         self.revision = revision
         self.log = list(log or [])
@@ -609,8 +609,8 @@ class Document:
             )
         return self.revision
 
-    def set_visibility(self, body_id: str, visible: object = None, ghost: object = None) -> int:
-        """Shows, hides or ghosts one body.
+    def set_visibility(self, body_id, visible: object = None, ghost: object = None) -> int:
+        """Shows, hides or ghosts one body, or a list of them as one change.
 
         A ghost draws translucent, with faint edges. This is view state, saved
         with the document but not an edit, so it adds nothing to the log. The
@@ -619,7 +619,10 @@ class Document:
         is stored only where it differs from that default. The flags come from
         JSON, so they are checked here.
         """
-        index = self.index_of(body_id)
+        body_ids = body_id if isinstance(body_id, list) else [body_id]
+        if not body_ids:
+            raise DocumentError("set_visibility needs at least one body id")
+        indices = [self.index_of(item) for item in body_ids]
         if visible is None and ghost is None:
             message = "set_visibility needs 'visible' or 'ghost'"
             raise DocumentError(message)
@@ -627,19 +630,20 @@ class Document:
             if value is not None and not isinstance(value, bool):
                 message = f"'{name}' must be true or false"
                 raise DocumentError(message)
-        settings = dict(self.bodies.get(body_id, {}))
-        if visible is not None:
-            settings.pop("visible", None)
-            if not visible:
-                settings["visible"] = False
-        if ghost is not None:
-            settings.pop("ghost", None)
-            if ghost != (self.features[index].get("type") == "reference"):
-                settings["ghost"] = ghost
-        if settings:
-            self.bodies[body_id] = settings
-        else:
-            self.bodies.pop(body_id, None)
+        for body_id, index in zip(body_ids, indices):
+            settings = dict(self.bodies.get(body_id, {}))
+            if visible is not None:
+                settings.pop("visible", None)
+                if not visible:
+                    settings["visible"] = False
+            if ghost is not None:
+                settings.pop("ghost", None)
+                if ghost != (self.features[index].get("type") == "reference"):
+                    settings["ghost"] = ghost
+            if settings:
+                self.bodies[body_id] = settings
+            else:
+                self.bodies.pop(body_id, None)
         self.revision += 1
         return self.revision
 
@@ -904,7 +908,7 @@ class Document:
                 )
 
     def _set_body(self, edit: dict) -> dict:
-        """Changes one body's name or colour.
+        """Changes one body's name, colour, material or group.
 
         A field set to None goes back to its default. The body id is the id of
         the feature that started the body, which need not be built yet.
@@ -915,7 +919,7 @@ class Document:
         if "visible" in edit or "ghost" in edit:
             raise DocumentError("visibility is view state, not an edit: use set_visibility")
         settings = dict(self.bodies.get(body_id, {}))
-        for name in ("name", "color", "material"):
+        for name in BODY_EDIT_FIELDS:
             if name not in edit:
                 continue
             if edit[name] is None:
@@ -929,7 +933,7 @@ class Document:
             self.bodies.pop(body_id, None)
         return {
             "body": body_id,
-            **{name: edit[name] for name in ("name", "color", "material") if name in edit},
+            **{name: edit[name] for name in BODY_EDIT_FIELDS if name in edit},
         }
 
     def _set_appearances(self, edit: dict) -> dict:
@@ -1034,21 +1038,27 @@ def _check_appearances(appearances) -> None:
             )
 
 
+# The body settings `set_body` changes as a logged edit. A group names the
+# bodies that export together, as one 3MF per group.
+BODY_EDIT_FIELDS = ("name", "color", "material", "group")
+
+
 def _check_body_settings(settings) -> None:
     if not isinstance(settings, dict):
         raise DocumentError("body settings must be a JSON object")
-    unknown = set(settings) - {"name", "color", "visible", "ghost", "material"}
+    unknown = set(settings) - {"name", "color", "visible", "ghost", "material", "group"}
     if unknown:
         raise DocumentError(
             f"unknown body settings {sorted(unknown)} (known: name, color, visible, "
-            "ghost, material)"
+            "ghost, material, group)"
         )
     if "material" in settings and settings["material"] not in PRESETS:
         raise DocumentError(
             f"unknown material {settings['material']!r} (known: {', '.join(PRESETS)})"
         )
-    if "name" in settings and not (isinstance(settings["name"], str) and settings["name"]):
-        raise DocumentError("a body name must be a non-empty string")
+    for name in ("name", "group"):
+        if name in settings and not (isinstance(settings[name], str) and settings[name]):
+            raise DocumentError(f"a body {name} must be a non-empty string")
     if "color" in settings and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(settings["color"])):
         raise DocumentError(f"a body color must be #rrggbb, not {settings['color']!r}")
     for name in ("visible", "ghost"):

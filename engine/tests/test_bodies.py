@@ -11,7 +11,14 @@ from conftest import running
 
 from sprocket_engine.cli import _build_document
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.export import write_3mf, write_step, write_stl_dir
+from sprocket_engine.export import (
+    ExportError,
+    select_bodies,
+    write_3mf,
+    write_3mf_dir,
+    write_step,
+    write_stl_dir,
+)
 from sprocket_engine.mesh import NO_COLOUR, export_mesh
 from sprocket_engine.replay import replay, with_settings
 from sprocket_engine.rpc import Client
@@ -156,6 +163,98 @@ def test_stl_per_body_and_3mf(tmp_path):
     assert mesher.mesh_count == 2
 
 
+def test_3mf_per_body_and_a_chosen_body(tmp_path):
+    _, bodies = bodies_of(CASE, SETTINGS)
+    written = write_3mf_dir(bodies, tmp_path)
+    assert sorted(path.name for path in written) == ["Case.3mf", "Lid.3mf"]
+    for path in written:
+        mesher = Mesher()
+        mesher.read(str(path))
+        assert mesher.mesh_count == 1
+    assert [body["name"] for body in select_bodies(bodies, ["Lid"])] == ["Lid"]
+    assert [body["id"] for body in select_bodies(bodies, ["lid"])] == ["lid"]
+    with pytest.raises(ExportError, match="'nope'"):
+        select_bodies(bodies, ["nope"])
+
+
+def test_step_of_one_chosen_plain_body_holds_only_that_body(tmp_path):
+    _, bodies = bodies_of(CASE)  # no settings, so neither body has a name or colour
+    part, _ = bodies_of(CASE)
+    write_step(part, tmp_path / "lid.step", select_bodies(bodies, ["lid"]))
+    write_step(part, tmp_path / "all.step", bodies)
+    from build123d import import_step
+
+    lid = next(body for body in bodies if body["id"] == "lid")
+    assert import_step(tmp_path / "lid.step").volume == pytest.approx(lid["shape"].volume)
+    assert import_step(tmp_path / "all.step").volume == pytest.approx(part.volume)
+
+
+def test_a_bodies_filter_that_is_not_a_list_of_strings_is_refused():
+    _, bodies = bodies_of(CASE, SETTINGS)
+    for wanted in ("Lid", ["Lid", 3], {"Lid": 1}):
+        with pytest.raises(ExportError, match="must be a list"):
+            select_bodies(bodies, wanted)
+
+
+def test_3mf_per_group(tmp_path):
+    third = [
+        {"id": "ts", "type": "sketch", "plane": "XY", "circle": {"radius": 2, "center": [-30, 0]}},
+        {"id": "knob", "type": "extrude", "profile": "ts", "distance": 4},
+    ]
+    settings = {**SETTINGS, "case": {**SETTINGS["case"], "group": "Shell"}}
+    settings["lid"] = {**SETTINGS["lid"], "group": "Shell"}
+    _, bodies = bodies_of(CASE + third, settings)
+    written = write_3mf_dir(bodies, tmp_path, "group")
+    assert sorted(path.name for path in written) == ["Shell.3mf", "knob.3mf"]
+    counts = {}
+    for path in written:
+        mesher = Mesher()
+        mesher.read(str(path))
+        counts[path.name] = mesher.mesh_count
+    assert counts == {"Shell.3mf": 2, "knob.3mf": 1}
+    assert [body["id"] for body in select_bodies(bodies, ["Shell"])] == ["case", "lid"]
+    with pytest.raises(ExportError, match="split"):
+        write_3mf_dir(bodies, tmp_path, "colour")
+    _, ungrouped = bodies_of(CASE, SETTINGS)
+    with pytest.raises(ExportError, match="no body is in a group"):
+        write_3mf_dir(ungrouped, tmp_path, "group")
+
+
+def test_per_body_files_never_share_a_name(tmp_path):
+    third = [
+        {"id": "ts", "type": "sketch", "plane": "XY", "circle": {"radius": 2, "center": [-30, 0]}},
+        {"id": "knob", "type": "extrude", "profile": "ts", "distance": 4},
+    ]
+    # Two bodies named alike apart from case, and a third named like a group.
+    settings = {
+        "case": {"name": "Part"},
+        "lid": {"name": "part"},
+        "knob": {"name": "Shell"},
+    }
+    _, bodies = bodies_of(CASE + third, settings)
+    (tmp_path / "a").mkdir()
+    names = [path.name for path in write_3mf_dir(bodies, tmp_path / "a")]
+    assert names == ["Part.3mf", "part_2.3mf", "Shell.3mf"]
+    names = [path.name for path in write_stl_dir(bodies, tmp_path / "a")]
+    assert names == ["Part.stl", "part_2.stl", "Shell.stl"]
+    settings["case"]["group"] = "Shell"
+    settings["lid"]["group"] = "Shell"
+    _, bodies = bodies_of(CASE + third, settings)
+    (tmp_path / "b").mkdir()
+    names = [path.name for path in write_3mf_dir(bodies, tmp_path / "b", "group")]
+    assert names == ["Shell.3mf", "Shell_2.3mf"]
+
+
+def test_set_body_sets_and_clears_a_group():
+    document = Document(CASE)
+    document.apply_edits([{"op": "set_body", "id": "lid", "group": "Shell"}], None, "test")
+    assert document.bodies == {"lid": {"group": "Shell"}}
+    with pytest.raises(DocumentError, match="group must be a non-empty string"):
+        document.apply_edits([{"op": "set_body", "id": "lid", "group": ""}], None, "test")
+    document.apply_edits([{"op": "set_body", "id": "lid", "group": None}], None, "test")
+    assert document.bodies == {}
+
+
 def test_set_body_validates_and_undo_restores(tmp_path):
     document = Document(CASE)
     before = document.snapshot()
@@ -199,6 +298,19 @@ def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path):
         assert client.call("get_bodies")["bodies"][1]["visible"] is True
         assert len(daemon.session.document.log) == log_length
         assert client.call("get_timeline")["timeline"] == timeline["timeline"]
+
+
+def test_hiding_several_bodies_is_one_undo_step(tmp_path):
+    with (
+        running({"features": CASE}, tmp_path) as daemon,
+        Client(daemon.socket_path) as client,
+    ):
+        before = daemon.session.document.revision
+        reply = client.call("set_visibility", ids=["case", "lid"], visible=False)
+        assert reply["revision"] == before + 1
+        assert [body["visible"] for body in client.call("get_bodies")["bodies"]] == [False, False]
+        client.call("undo")
+        assert [body["visible"] for body in client.call("get_bodies")["bodies"]] == [True, True]
 
 
 def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch):

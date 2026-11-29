@@ -98,6 +98,24 @@ test("update_sketch refuses a feature that is not a sketch", () => {
   assert.throws(() => editsFor(box, { type: "update_sketch", id: "e1", polygon: [] }), /no sketch/);
 });
 
+test("set_body passes a group, and null takes the body out of it", () => {
+  assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", group: "Shell" }), [
+    { op: "set_body", id: "f2", group: "Shell" },
+  ]);
+  assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", group: null }), [
+    { op: "set_body", id: "f2", group: null },
+  ]);
+});
+
+test("rename_group sets the new name on every body in the group, as one batch", () => {
+  assert.deepEqual(editsFor(box, { type: "rename_group", ids: ["f2", "f4"], group: " Arm " }), [
+    { op: "set_body", id: "f2", group: "Arm" },
+    { op: "set_body", id: "f4", group: "Arm" },
+  ]);
+  assert.throws(() => editsFor(box, { type: "rename_group", ids: ["f2"], group: " " }), /must not be empty/);
+  assert.throws(() => editsFor(box, { type: "rename_group", ids: [], group: "Arm" }), /needs the ids/);
+});
+
 test("set_body passes only the fields given", () => {
   assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", color: "#ff0000" }), [
     { op: "set_body", id: "f2", color: "#ff0000" },
@@ -109,7 +127,7 @@ test("set_body passes only the fields given", () => {
   );
   assert.throws(
     () => editsFor(box, { type: "set_body", id: "f2" }),
-    /needs name, color or material/,
+    /needs name, color, material or group/,
   );
   assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", material: "bare_metal" }), [
     { op: "set_body", id: "f2", material: "bare_metal" },
