@@ -5,17 +5,18 @@ import math
 import pytest
 
 from sprocket_engine.document import Document
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
-SIDES = {
+SIDES: JSONObject = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-11, -6, 1, 11, 6, 9]}],
     "expected_count": 4,
 }
-TOP = {
+TOP: JSONObject = {
     "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
     "expected_count": 1,
 }

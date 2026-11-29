@@ -6,9 +6,10 @@ grow downward from a sketch on its bottom face.
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "f1", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
     {"id": "f3", "type": "sketch", "plane": "XY", "rect": {"width": 10, "height": 10}},

@@ -1,17 +1,22 @@
 import math
+from pathlib import Path
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.regions import ProfileError
-from sprocket_engine.replay import replay
+from sprocket_engine.replay import failed_feature, replay
 
-RECTANGLE = [
+RECTANGLE: list[JSONObject] = [
     {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [40, 0]},
     {"id": "e2", "kind": "line", "p0": [40, 0], "p1": [40, 20]},
     {"id": "e3", "kind": "line", "p0": [40, 20], "p1": [0, 20]},
     {"id": "e4", "kind": "line", "p0": [0, 20], "p1": [0, 0]},
 ]
-RING_AND_DISC = [*RECTANGLE, {"id": "e5", "kind": "circle", "c": [20, 10], "r": 4}]
+RING_AND_DISC: list[JSONObject] = [
+    *RECTANGLE,
+    {"id": "e5", "kind": "circle", "c": [20, 10], "r": 4},
+]
 DISC_AREA = math.pi * 16
 
 
@@ -73,7 +78,7 @@ def test_a_region_on_another_plane_lands_on_that_plane() -> None:
     assert pytest.approx((-10, 0), abs=1e-6) == (box.min.Y, box.max.Y)
 
 
-def test_a_profile_still_resolves_after_a_dimension_changes() -> None:
+def test_a_profile_still_resolves_after_a_dimension_changes():
     """A profile follows its entities when they move.
 
     The reason profiles name entities and not positions: move the circle and the same reference
@@ -88,7 +93,9 @@ def test_a_profile_that_no_longer_exists_names_the_extrude_that_broke() -> None:
     gone = extrude([{"sketch": "f1", "bounded_by": ["e5"]}])
     with pytest.raises(ProfileError, match="matches 0 regions") as raised:
         build(sketch(RECTANGLE), gone)
-    assert raised.value.feature_id == "f2"
+    failed = failed_feature(raised.value)
+    assert failed is not None
+    assert failed.feature_id == "f2"
 
 
 def test_two_regions_with_one_bounded_by_are_told_apart_by_inside() -> None:
@@ -105,7 +112,7 @@ def test_two_regions_with_one_bounded_by_are_told_apart_by_inside() -> None:
     )
 
 
-def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids() -> None:
+def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids():
     rect = {
         "id": "f1",
         "type": "sketch",
@@ -140,7 +147,7 @@ def test_an_extrude_has_a_profile_or_profiles_but_not_both() -> None:
         jsonschema.validate(both, schema)
 
 
-def test_an_entity_sketch_survives_the_brep_cache(tmp_path) -> None:
+def test_an_entity_sketch_survives_the_brep_cache(tmp_path: Path) -> None:
     # Once with the extrude built fresh, once with every feature read back.
     document = (
         sketch(RING_AND_DISC),
@@ -151,7 +158,7 @@ def test_an_entity_sketch_survives_the_brep_cache(tmp_path) -> None:
     assert second.volume == pytest.approx(first.volume)
 
 
-def test_a_sketch_with_nothing_closed_replays_to_an_empty_shape(tmp_path) -> None:
+def test_a_sketch_with_nothing_closed_replays_to_an_empty_shape(tmp_path: Path) -> None:
     open_line = sketch([{"id": "e1", "kind": "line", "p0": [0, 0], "p1": [5, 5]}])
     assert build(open_line, cache_dir=tmp_path).volume == 0
     assert build(open_line, cache_dir=tmp_path).volume == 0

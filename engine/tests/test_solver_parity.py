@@ -37,7 +37,7 @@ SOLVE_AND_DRAG = [(name, "solve") for name in CASES] + [
 
 
 @pytest.fixture(scope="module")
-def viewer_answers(tmp_path_factory):
+def viewer_answers(tmp_path_factory: pytest.TempPathFactory):
     cases = tmp_path_factory.mktemp("solver") / "cases.json"
     cases.write_text(json.dumps(CASES))
     done = subprocess.run(
@@ -84,7 +84,7 @@ def test_the_engine_and_the_viewer_solve_a_sketch_the_same_way(viewer_answers, n
     assert worst <= TOLERANCE, f"the two solvers differ by {worst:.2e}"
 
 
-def test_a_dimensioned_rectangle_comes_out_the_size_it_was_given() -> None:
+def test_a_dimensioned_rectangle_comes_out_the_size_it_was_given():
     """The solved numbers match what the dimensions ask for.
 
     Not a comparison: the numbers the dimensions ask for, so a pair of solvers that agree on a
@@ -120,7 +120,7 @@ def test_two_dimensions_that_disagree_are_named() -> None:
     assert result["sketch"] is sketch, "a refused sketch comes back untouched"
 
 
-def test_arcs_add_no_hidden_redundant_constraints() -> None:
+def test_arcs_add_no_hidden_redundant_constraints():
     """Duplicate arc rules made every arc redundant.
 
     Nothing reported it, but each diagnosis then ran planegcs's slow redundancy

@@ -2,10 +2,11 @@ import math
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.ops.sketch import sketch_entities
 from sprocket_engine.replay import replay
 
-BOARD = [
+BOARD: list[JSONObject] = [
     {
         "id": "bs",
         "type": "sketch",
@@ -22,7 +23,7 @@ BOARD = [
     },
     {"id": "pin", "type": "extrude", "profile": "ps", "distance": 2},
 ]
-GRID = {
+GRID: JSONObject = {
     "linear": {"direction": [1, 0, 0], "count": 5, "spacing": 3},
     "linear2": {"direction": [0, 1, 0], "count": 2, "spacing": 4},
 }
@@ -86,7 +87,7 @@ def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies() -> None:
         return_context=True,
     )
     # The pin body ends in the pattern, which is a body of its own beside the board.
-    assert [body["id"] for body in ctx.bodies] == ["board", "pp"]
+    assert [body.id for body in ctx.bodies] == ["board", "pp"]
     part = ctx.results["pp"]
     assert part.volume == pytest.approx(4 * 2)
     assert len(part.solids()) == 4
@@ -94,7 +95,7 @@ def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies() -> None:
     assert pytest.approx((0, 0), abs=1e-9) == (centre.X, centre.Y)
 
 
-SQUARE = [
+SQUARE: list[JSONObject] = [
     {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [2, 0]},
     {"id": "e2", "kind": "line", "p0": [2, 0], "p1": [2, 2]},
     {"id": "e3", "kind": "line", "p0": [2, 2], "p1": [0, 2]},

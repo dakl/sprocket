@@ -9,6 +9,8 @@ import io
 import json
 from pathlib import Path
 
+import pytest
+
 from sprocket_engine.cli import _build_document, _serve
 
 EXAMPLES_DIR = Path(__file__).parent.parent.parent / "examples"
@@ -38,7 +40,7 @@ def test_rollback_to_empty_clears_stale_exports_instead_of_failing(tmp_path: Pat
     assert not mesh_out.exists()
 
 
-def test_a_broken_feature_still_exports_the_part_before_it(tmp_path: Path) -> None:
+def test_a_broken_feature_still_exports_the_part_before_it(tmp_path: Path):
     """Editing a sketch can leave a later op unbuildable.
 
     The user needs the part they still have, plus the id of the op that no longer
@@ -72,7 +74,9 @@ def test_a_broken_feature_still_exports_the_part_before_it(tmp_path: Path) -> No
     assert stl_out.exists()
 
 
-def test_serve_answers_one_line_per_request(monkeypatch, capsys, tmp_path) -> None:
+def test_serve_answers_one_line_per_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     stl_out = tmp_path / "part.stl"
     mesh_out = tmp_path / "part.mesh"
     requests = (

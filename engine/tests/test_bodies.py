@@ -3,20 +3,23 @@
 import json
 import math
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
 from build123d import Mesher, import_step
 from conftest import running
+from mcp import ClientSession
 
 from sprocket_engine.cli import _build_document
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import write_3mf, write_step, write_stl_dir
 from sprocket_engine.mesh import NO_COLOUR, export_mesh
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay, with_settings
 from sprocket_engine.rpc import Client
 
-CASE = [
+CASE: list[JSONObject] = [
     {"id": "cs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "case", "type": "extrude", "profile": "cs", "distance": 10},
     {
@@ -27,7 +30,7 @@ CASE = [
     },
     {"id": "lid", "type": "extrude", "profile": "ls", "distance": 2},
 ]
-SETTINGS = {
+SETTINGS: JSONObject = {
     "case": {"name": "Case", "color": "#ff0000"},
     "lid": {"name": "Lid", "visible": False},
 }
@@ -40,10 +43,10 @@ def bodies_of(features, settings=None):
 
 def test_two_unjoined_extrudes_are_two_bodies_in_one_compound() -> None:
     part, bodies = bodies_of(CASE)
-    assert [body["id"] for body in bodies] == ["case", "lid"]
+    assert [body.id for body in bodies] == ["case", "lid"]
     assert part.volume == pytest.approx(4000 + math.pi * 9 * 2)
     # Face order runs body by body, which the mesh and picking rely on.
-    expected = bodies[0]["shape"].faces() + bodies[1]["shape"].faces()
+    expected = bodies[0].shape.faces() + bodies[1].shape.faces()
     assert all(a.is_same(b) for a, b in zip(part.faces(), expected, strict=True))
 
 
@@ -59,7 +62,7 @@ def test_a_boolean_ends_its_tools_body() -> None:
         },
     ]
     _, bodies = bodies_of(joined)
-    assert [(body["id"], body["tip"]) for body in bodies] == [("case", "u")]
+    assert [(body.id, body.tip) for body in bodies] == [("case", "u")]
 
 
 def test_a_feature_on_an_older_chain_member_replaces_the_body_as_before() -> None:
@@ -78,7 +81,7 @@ def test_a_feature_on_an_older_chain_member_replaces_the_body_as_before() -> Non
         "edges": {"select": [{"op": "edges"}, {"op": "filter_by", "axis": "Z"}]},
     }
     _, bodies = bodies_of([*CASE[:2], fillet, chamfer])
-    assert [(body["id"], body["tip"]) for body in bodies] == [("case", "c")]
+    assert [(body.id, body.tip) for body in bodies] == [("case", "c")]
 
 
 def read_mesh(path):
@@ -93,7 +96,7 @@ def read_mesh(path):
     return header, colours
 
 
-def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path) -> None:
+def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
     lid_top = {
         "color": "#00ff00",
@@ -121,13 +124,13 @@ def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path) -> None:
     assert sorted(colours[6:].tolist()) == [0x00FF00, NO_COLOUR, NO_COLOUR]
 
 
-def read_mesh_after(export, part, bodies, appearances, tmp_path):
+def read_mesh_after(export, part, bodies, appearances, tmp_path: Path):
     path = tmp_path / "part.mesh"
     export(part, path, appearances, bodies)
     return read_mesh(path)
 
 
-def test_step_carries_body_names_and_colours(tmp_path) -> None:
+def test_step_carries_body_names_and_colours(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
     write_step(part, tmp_path / "part.step", bodies)
     children = import_step(tmp_path / "part.step").children
@@ -135,7 +138,7 @@ def test_step_carries_body_names_and_colours(tmp_path) -> None:
     assert tuple(children[0].color)[:3] == pytest.approx((1, 0, 0))
 
 
-def test_a_plain_one_body_step_is_not_relabelled(tmp_path) -> None:
+def test_a_plain_one_body_step_is_not_relabelled(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE[:2])
     write_step(part, tmp_path / "with.step", bodies)
     write_step(part, tmp_path / "without.step")
@@ -146,7 +149,7 @@ def test_a_plain_one_body_step_is_not_relabelled(tmp_path) -> None:
     assert strip(tmp_path / "with.step") == strip(tmp_path / "without.step")
 
 
-def test_stl_per_body_and_3mf(tmp_path) -> None:
+def test_stl_per_body_and_3mf(tmp_path: Path) -> None:
     _, bodies = bodies_of(CASE, SETTINGS)
     written = write_stl_dir(bodies, tmp_path)
     assert sorted(path.name for path in written) == ["Case.stl", "Lid.stl"]
@@ -156,7 +159,7 @@ def test_stl_per_body_and_3mf(tmp_path) -> None:
     assert mesher.mesh_count == 2
 
 
-def test_set_body_validates_and_undo_restores(tmp_path) -> None:
+def test_set_body_validates_and_undo_restores(tmp_path: Path) -> None:
     document = Document(CASE)
     before = document.snapshot()
     document.apply_edits(
@@ -181,7 +184,7 @@ def test_set_body_validates_and_undo_restores(tmp_path) -> None:
         document.apply_edits([{"op": "set_body", "id": "case", "visible": True}], None, "test")
 
 
-def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path) -> None:
+def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path: Path):
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -201,7 +204,9 @@ def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path) -> Non
         assert client.call("get_timeline")["timeline"] == timeline["timeline"]
 
 
-def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch) -> None:
+def test_hiding_a_body_tells_the_viewer_without_a_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The reply carries what a viewer needs to redraw the mesh it holds.
 
     The mesh has every body in it, so the viewer redraws from the one on
@@ -235,7 +240,7 @@ def test_hiding_a_body_tells_the_viewer_without_a_rebuild(tmp_path, monkeypatch)
         assert "view_only" not in edit
 
 
-def test_cli_build_reports_bodies_and_writes_3mf(tmp_path) -> None:
+def test_cli_build_reports_bodies_and_writes_3mf(tmp_path: Path) -> None:
     path = tmp_path / "two.sprocket"
     path.write_text(json.dumps({"features": CASE, "bodies": SETTINGS}))
     ok, output, _ = _build_document(
@@ -246,7 +251,7 @@ def test_cli_build_reports_bodies_and_writes_3mf(tmp_path) -> None:
     assert (tmp_path / "two.3mf").stat().st_size > 0
 
 
-def test_daemon_get_bodies_and_set_body(tmp_path) -> None:
+def test_daemon_get_bodies_and_set_body(tmp_path: Path):
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -260,7 +265,7 @@ def test_daemon_get_bodies_and_set_body(tmp_path) -> None:
         assert client.call("get_bodies")["bodies"][1]["color"] == "#123456"
 
 
-def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_path) -> None:
+def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_path: Path) -> None:
     from test_mcp import drive
 
     top = {
@@ -268,7 +273,7 @@ def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_pat
         "expected_count": 1,
     }
 
-    async def work(session):
+    async def work(session: ClientSession):
         named = await session.call_tool(
             "set_body", {"id": "lid", "name": "Lid", "color": "#00ff00"}
         )
@@ -288,7 +293,7 @@ def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_pat
     assert json.loads(plane.content[0].text)["plane"]["origin"] == [0, 0, 10]
 
 
-def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_path) -> None:
+def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_path: Path) -> None:
     top = {
         "color": "#00ff00",
         "select": {"select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}]},
@@ -306,7 +311,7 @@ def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_pat
 
 
 def test_get_face_appearance_names_the_entries_on_a_face_and_a_box_that_picks_it_alone(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     everything = {"color": "#00ff00", "select": {"select": [{"op": "faces"}]}}
     with (

@@ -54,7 +54,7 @@ def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin() -> Non
         ("clockwise", [[0, 10], [10, 10], [10, 0], [0, 0]]),
     ],
 )
-def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon) -> None:
+def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon):
     """Both windings extrude along the plane normal.
 
     The sketcher emits whichever winding the user drew, and the viewer measures its drag against
@@ -103,7 +103,7 @@ def test_circle_extrudes_to_a_cylinder() -> None:
     assert part.volume == pytest.approx(math.pi * 10**2 * 5, rel=1e-4)
 
 
-def test_circle_center_offsets_the_profile() -> None:
+def test_circle_center_offsets_the_profile():
     """A dropped `center` still gives the right volume, so this asserts the position instead."""
     document = {
         "schema_version": 1,

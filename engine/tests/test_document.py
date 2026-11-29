@@ -13,18 +13,19 @@ from sprocket_engine.document import (
     REFERENCE_FIELDS,
     Document,
     DocumentError,
-    StaleRevision,
+    StaleRevisionError,
     resolve_parameters,
 )
+from sprocket_engine.model import JSONObject
 from sprocket_engine.ops import REGISTRY
 
-SKETCH = {
+SKETCH: JSONObject = {
     "id": "s1",
     "type": "sketch",
     "plane": "XY",
     "rect": {"width": 40, "height": 30},
 }
-EXTRUDE = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
+EXTRUDE: JSONObject = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
 
 
 def build() -> Document:
@@ -68,7 +69,7 @@ def test_a_sketch_whose_region_an_extrude_picked_cannot_be_deleted() -> None:
 
 def test_a_stale_base_revision_is_refused_with_both_numbers() -> None:
     document = build()
-    with pytest.raises(StaleRevision) as caught:
+    with pytest.raises(StaleRevisionError) as caught:
         document.apply_edits([{"op": "set_rollback", "index": 1}], 0, "test")
     assert (caught.value.based_on, caught.value.current) == (0, 2)
     assert document.revision == 2
@@ -109,7 +110,7 @@ def test_deleting_a_feature_something_still_uses_names_the_dependant() -> None:
         document.apply_edits([{"op": "delete", "id": "s1"}], None, "test")
 
 
-def test_a_parameter_that_breaks_a_feature_is_rejected_before_it_lands() -> None:
+def test_a_parameter_that_breaks_a_feature_is_rejected_before_it_lands():
     """A width of zero fails the sketch schema.
 
     Catching it at set_parameter beats a rebuild that fails with no obvious cause.

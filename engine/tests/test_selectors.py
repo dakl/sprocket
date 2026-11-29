@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 from sprocket_engine.selectors import SelectorError, resolve_selector
 
@@ -11,7 +12,7 @@ RECT_EXTRUDE = json.loads(
 )
 
 # The exact example from SPEC.md's "References and topological naming" section.
-VERTICAL_EDGES = {
+VERTICAL_EDGES: JSONObject = {
     "from": "part",
     "select": [
         {"op": "edges"},
@@ -21,12 +22,12 @@ VERTICAL_EDGES = {
     ],
 }
 
-TOP_EDGES = {
+TOP_EDGES: JSONObject = {
     "from": "part",
     "select": [{"op": "edges"}, {"op": "at_end", "axis": "Z", "end": "max"}],
 }
 
-TOP_FACE = {
+TOP_FACE: JSONObject = {
     "from": "part",
     "select": [{"op": "faces"}, {"op": "sort_by", "axis": "Z"}, {"op": "last"}],
 }
@@ -46,7 +47,7 @@ def test_top_face_selector_identifies_the_correct_face(tmp_path: Path) -> None:
     assert pytest.approx(10.0) == faces[0].center().Z  # extrude depth, not the base
 
 
-def test_selector_survives_an_upstream_dimension_change(tmp_path: Path) -> None:
+def test_selector_survives_an_upstream_dimension_change(tmp_path: Path):
     """A selector finds the same geometry after an edit.
 
     The whole point of a selector: it re-resolves after an edit instead of pointing at a stale

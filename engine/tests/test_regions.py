@@ -1,9 +1,11 @@
 import math
 
 import pytest
+from build123d import Face, Wire
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from sprocket_engine import regions
 from sprocket_engine.regions import ProfileError, find_regions, pick_region
 
 
@@ -27,6 +29,20 @@ def circle(entity_id, cx, cy, radius, **extra):
 
 def areas(regions):
     return sorted(round(region.area, 3) for region in regions)
+
+
+def test_a_cell_wound_clockwise_is_turned_to_face_up() -> None:
+    """A face built on a clockwise wire faces -Z.
+
+    Turning it once raised AttributeError, because build123d's Wire has no `reversed`.
+    """
+    clockwise = Face(Wire.make_polygon([(0, 0, 0), (0, 10, 0), (10, 10, 0), (10, 0, 0)]))
+    assert clockwise.normal_at().Z < 0
+
+    cleaned = regions._clean(clockwise)
+
+    assert cleaned.normal_at().Z > 0
+    assert cleaned.area == pytest.approx(100)
 
 
 def test_a_rectangle_is_one_region_bounded_by_its_four_sides() -> None:
@@ -151,7 +167,7 @@ def toothed_wheel(teeth, tip=15.0):
     return arcs + lines
 
 
-def test_the_outline_follows_the_wire_when_corners_miss_by_rounding() -> None:
+def test_the_outline_follows_the_wire_when_corners_miss_by_rounding():
     """The viewer fills a region from its outline.
 
     The outline used to reverse an edge whenever its end missed the last point by
@@ -236,9 +252,7 @@ coordinate = st.integers(min_value=-20, max_value=20)
     st.integers(1, 30),
     st.integers(1, 30),
 )
-def test_the_regions_of_two_rectangles_add_up_to_their_union(
-    ax, ay, aw, ah, bx, by, bw, bh
-) -> None:
+def test_the_regions_of_two_rectangles_add_up_to_their_union(ax, ay, aw, ah, bx, by, bw, bh):
     """Overlapping rectangles' regions tile the union exactly once.
 
     Whatever the overlap, and including rectangles that share an edge or a corner, the regions

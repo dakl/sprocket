@@ -10,10 +10,11 @@ to one op and not the other is the mistake worth catching.
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 from sprocket_engine.selectors import SelectorError
 
-BOX = [
+BOX: list[JSONObject] = [
     {
         "id": "f1",
         "type": "sketch",
@@ -23,7 +24,7 @@ BOX = [
     {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
 ]
 
-SIZES = {"fillet": {"radius": 2}, "chamfer": {"length": 2}}
+SIZES: JSONObject = {"fillet": {"radius": 2}, "chamfer": {"length": 2}}
 
 
 def document_with(op: str, selector: dict) -> dict:
@@ -38,7 +39,7 @@ def document_with(op: str, selector: dict) -> dict:
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op) -> None:
+def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op):
     """An upstream edit can leave a stored selector matching nothing.
 
     Replaying it as a no-op gives back the part before the feature, which looks like
@@ -53,7 +54,7 @@ def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op) -> Non
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_landing_on_faces_says_so(op) -> None:
+def test_a_selector_landing_on_faces_says_so(op):
     """A selector that lands on faces says so.
 
     `edges` is a field name, not something the schema can enforce: a chain starting with `faces`

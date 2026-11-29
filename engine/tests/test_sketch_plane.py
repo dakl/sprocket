@@ -1,14 +1,16 @@
 """A sketch's plane given as a face of an earlier feature, or as an offset origin plane."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from sprocket_engine.document import Document, DocumentError
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 from sprocket_engine.viewer_files import features_summary
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "s", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "b", "type": "extrude", "profile": "s", "distance": "=height"},
 ]
@@ -42,7 +44,7 @@ def pad(features):
     """The pad alone: without a base it is a body of its own beside the box."""
     document = Document(BOX + features, parameters={"height": 10})
     _part, ctx = replay(document.for_replay(), return_context=True)
-    assert [body["id"] for body in ctx.bodies] == ["b", "e"]
+    assert [body.id for body in ctx.bodies] == ["b", "e"]
     return ctx.results["e"]
 
 
@@ -78,7 +80,7 @@ def test_a_face_plane_must_be_one_planar_face() -> None:
         build(pad_on({"feature": "b", "face": every_face}))
 
 
-def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path) -> None:
+def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path: Path) -> None:
     path = tmp_path / "part.sprocket"
     path.write_text(
         json.dumps(
@@ -108,7 +110,7 @@ def test_the_face_owner_cannot_be_deleted_while_a_sketch_sits_on_it() -> None:
         document.apply_edits([{"op": "delete", "id": "b"}], None, "test")
 
 
-def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path) -> None:
+def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path: Path):
     """The viewer's flow: pick a face, ask the daemon for a plane reference, sketch on it.
 
     A taller box carries the sketch up with its top face.
@@ -157,7 +159,7 @@ def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path) -> None:
             client.call("face_sketch_plane", handle="e1")
 
 
-def test_a_face_of_the_second_body_names_that_body(tmp_path) -> None:
+def test_a_face_of_the_second_body_names_that_body(tmp_path: Path) -> None:
     from conftest import running
 
     from sprocket_engine.rpc import Client

@@ -8,11 +8,12 @@ import math
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 # Spans 10 to 20 mm from the Z axis, 5 mm tall. A full turn gives a
 # square-section ring of volume pi * (20^2 - 10^2) * 5.
-RING_PROFILE = {
+RING_PROFILE: JSONObject = {
     "id": "f1",
     "type": "sketch",
     "plane": "XZ",
@@ -48,7 +49,7 @@ def test_angle_defaults_to_a_full_turn() -> None:
     assert part.volume == pytest.approx(FULL_TURN_VOLUME, rel=1e-4)
 
 
-def test_an_explicit_axis_uses_its_origin_not_just_its_direction() -> None:
+def test_an_explicit_axis_uses_its_origin_not_just_its_direction():
     """A revolve about a moved axis keeps the volume and moves the part.
 
     Revolving the same profile about a line through x = 30 mirrors it: the profile now spans 10
@@ -67,7 +68,7 @@ def test_an_explicit_axis_uses_its_origin_not_just_its_direction() -> None:
     assert pytest.approx((10, 50), abs=1e-6) == (bbox.min.X, bbox.max.X)
 
 
-def test_an_angle_over_a_full_turn_is_rejected() -> None:
+def test_an_angle_over_a_full_turn_is_rejected():
     feature = {
         "id": "f2",
         "type": "revolve",

@@ -5,15 +5,18 @@ y -15 to 15, z 0 to 10), and the drawings it writes.
 """
 
 import math
+from pathlib import Path
 
 import pytest
 from build123d import Align, Box, Cylinder, Plane
 
 from sprocket_engine.export import section_of
-from sprocket_engine.rpc import RpcError
+from sprocket_engine.rpc import Client, RpcError
 
 
-def test_a_vertical_cut_through_the_middle_is_40_by_10_in_the_planes_own_frame(client) -> None:
+def test_a_vertical_cut_through_the_middle_is_40_by_10_in_the_planes_own_frame(
+    client: Client,
+) -> None:
     cut = client.call("section", plane="XZ")
     assert (cut["faces"], cut["area"]) == (1, pytest.approx(400))
     # XZ's x_dir is +X and its v axis is +Z, so the cut reads as the box's front view.
@@ -23,7 +26,7 @@ def test_a_vertical_cut_through_the_middle_is_40_by_10_in_the_planes_own_frame(c
     }
 
 
-def test_a_face_plane_with_an_offset_cuts_inside_the_part(client) -> None:
+def test_a_face_plane_with_an_offset_cuts_inside_the_part(client: Client) -> None:
     top = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
@@ -33,7 +36,9 @@ def test_a_face_plane_with_an_offset_cuts_inside_the_part(client) -> None:
     ] == pytest.approx(1200)
 
 
-def test_a_plane_that_misses_reports_nothing_and_writes_nothing(client, tmp_path) -> None:
+def test_a_plane_that_misses_reports_nothing_and_writes_nothing(
+    client: Client, tmp_path: Path
+) -> None:
     missed = client.call("section", plane={"name": "XY", "offset": 50})
     assert (missed["faces"], missed["area"]) == (0, 0.0)
     assert "bounding_box" not in missed
@@ -41,7 +46,7 @@ def test_a_plane_that_misses_reports_nothing_and_writes_nothing(client, tmp_path
         client.call("section", plane={"name": "XY", "offset": 50}, path=str(tmp_path / "s.svg"))
 
 
-def test_it_writes_svg_and_dxf_and_refuses_other_files(client, tmp_path) -> None:
+def test_it_writes_svg_and_dxf_and_refuses_other_files(client: Client, tmp_path: Path) -> None:
     svg, dxf = tmp_path / "cut.svg", tmp_path / "cut.dxf"
     assert client.call("section", plane={"name": "XY", "offset": 5}, path=str(svg))[
         "written"

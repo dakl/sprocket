@@ -1,19 +1,21 @@
 """Construct features: a plane, an axis and a point that later features name."""
 
 import math
+from pathlib import Path
 
 import pytest
 from conftest import running
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.replay import build_shape, replay
+from sprocket_engine.model import JSONObject
+from sprocket_engine.replay import build_shape, failed_feature, replay
 from sprocket_engine.rpc import Client
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 40, "height": 30}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
-PEG = [
+PEG: list[JSONObject] = [
     {
         "id": "ps",
         "type": "sketch",
@@ -22,7 +24,7 @@ PEG = [
     },
     {"id": "peg", "type": "extrude", "profile": "ps", "distance": 2},
 ]
-YZ_AT_X30 = {"id": "wall", "type": "plane", "plane": "YZ", "offset": 30}
+YZ_AT_X30: JSONObject = {"id": "wall", "type": "plane", "plane": "YZ", "offset": 30}
 
 
 def build(features):
@@ -36,7 +38,7 @@ def test_construct_features_make_no_body_and_a_document_of_them_is_empty() -> No
     assert shape is None
     assert failed is None
     shape, ctx = build([*BOX, YZ_AT_X30, {"id": "z", "type": "axis", "axis": "Z"}])
-    assert [body["id"] for body in ctx.bodies] == ["box"]
+    assert [body.id for body in ctx.bodies] == ["box"]
     assert shape.volume == pytest.approx(12000)
 
 
@@ -100,7 +102,7 @@ def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature() -> Non
     assert pytest.approx((16, 17)) == (box.min.Z, box.max.Z)
 
 
-def test_mirror_across_a_plane_feature() -> None:
+def test_mirror_across_a_plane_feature():
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -201,7 +203,9 @@ def test_an_axis_that_does_not_resolve_fails_that_feature_by_name() -> None:
     }
     with pytest.raises(Exception) as caught:
         build([*BOX, bad])
-    assert caught.value.feature_id == "a"
+    failed = failed_feature(caught.value)
+    assert failed is not None
+    assert failed.feature_id == "a"
     curved = {
         "id": "c",
         "type": "axis",
@@ -211,7 +215,7 @@ def test_an_axis_that_does_not_resolve_fails_that_feature_by_name() -> None:
         build([*BOX, curved])
 
 
-def test_a_construct_feature_a_later_one_names_cannot_be_deleted() -> None:
+def test_a_construct_feature_a_later_one_names_cannot_be_deleted():
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -265,7 +269,7 @@ def test_the_viewer_files_describe_each_construct_feature() -> None:
     assert entries["p"]["construct"] == {"kind": "point", "at": [1, 2, 3]}
 
 
-def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path) -> None:
+def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path: Path) -> None:
     with running({"features": [], "rollback_index": 0}, tmp_path) as daemon:
         with Client(daemon.socket_path) as client:
             result = client.call(
@@ -295,7 +299,7 @@ def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path
 
 
 def test_pick_axis_names_a_cylindrical_face_and_a_circular_edge_by_the_body_they_are_on(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     post = [
         {

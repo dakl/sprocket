@@ -2,13 +2,14 @@ import math
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "s", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "b", "type": "extrude", "profile": "s", "distance": 10},
 ]
-TOP = {
+TOP: JSONObject = {
     "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
     "expected_count": 1,
 }
@@ -48,7 +49,7 @@ def test_outward_shell_keeps_the_inside_and_grows_the_outside() -> None:
     assert pytest.approx((-12, -2, 10)) == (box.min.X, box.min.Z, box.max.Z)
 
 
-def test_shell_open_selector_must_match_faces() -> None:
+def test_shell_open_selector_must_match_faces():
     nothing = {
         "select": [
             {"op": "faces"},
@@ -61,7 +62,7 @@ def test_shell_open_selector_must_match_faces() -> None:
 
 # ---- hole ------------------------------------------------------------------
 
-HOLE = {"id": "h", "type": "hole", "base": "b", "points": [[0, 0, 10]], "diameter": 4}
+HOLE: JSONObject = {"id": "h", "type": "hole", "base": "b", "points": [[0, 0, 10]], "diameter": 4}
 
 
 def test_a_simple_hole_of_given_depth() -> None:

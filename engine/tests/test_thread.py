@@ -5,11 +5,12 @@ import math
 import pytest
 
 from sprocket_engine.document import Document
+from sprocket_engine.model import JSONObject
 from sprocket_engine.ops.thread import open_ends, thread_geometry
 from sprocket_engine.replay import replay
 from sprocket_engine.viewer_files import features_summary
 
-HOLE_FACE = {
+HOLE_FACE: JSONObject = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-2, -2, 1, 2, 2, 3]}],
     "expected_count": 1,
 }
@@ -48,7 +49,7 @@ def shaft(radius, length=8):
     ]
 
 
-SHAFT_FACE = {
+SHAFT_FACE: JSONObject = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-3, -3, 1, 3, 3, 7]}],
     "expected_count": 1,
 }
@@ -58,7 +59,7 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_a_hole_gets_an_internal_thread_along_its_axis() -> None:
+def test_a_hole_gets_an_internal_thread_along_its_axis():
     thread = {
         "id": "t",
         "type": "thread",
@@ -94,7 +95,7 @@ def test_a_shaft_gets_an_external_thread_and_a_fine_pitch_is_kept() -> None:
     )
 
 
-def test_a_face_the_wrong_size_is_refused_with_the_range() -> None:
+def test_a_face_the_wrong_size_is_refused_with_the_range():
     thread = {
         "id": "t",
         "type": "thread",
@@ -248,7 +249,7 @@ def block_with_hole(radius: float, height: float = 12, side: float = 18) -> list
     ]
 
 
-BLOCK_HOLE_FACE = {
+BLOCK_HOLE_FACE: JSONObject = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-4, -4, 1, 4, 4, 11]}],
     "expected_count": 1,
 }

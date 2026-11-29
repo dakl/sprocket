@@ -40,7 +40,7 @@ def test_rollback_index_zero_is_an_empty_document_not_an_error(tmp_path: Path) -
     assert result is None
 
 
-def test_cache_hit_skips_recompute(tmp_path: Path, monkeypatch) -> None:
+def test_cache_hit_skips_recompute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     real_apply = ops.REGISTRY["extrude"].apply
 
@@ -119,7 +119,9 @@ def _two_bodies(width_a: float) -> dict:
     }
 
 
-def test_an_edit_leaves_an_unrelated_later_body_cached(tmp_path: Path, monkeypatch) -> None:
+def test_an_edit_leaves_an_unrelated_later_body_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A feature's cache key covers the features it names, not every one before it.
 
     Before, each key chained the previous one, so editing the first body of a

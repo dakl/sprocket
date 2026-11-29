@@ -39,7 +39,7 @@ from golden_support import (
 
 
 @pytest.fixture(scope="module")
-def parts(tmp_path_factory):
+def parts(tmp_path_factory: pytest.TempPathFactory):
     """One replay per case for all three layers.
 
     Replaying six documents three times over costs more than the tests do.
@@ -90,7 +90,7 @@ def test_geometry_equals_the_expected_step(case, parts) -> None:
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_exported_bytes_are_unchanged(case, parts, tmp_path) -> None:
+def test_exported_bytes_are_unchanged(case, parts, tmp_path: Path) -> None:
     """The brittle layer, and deliberately so.
 
     An OCCT or build123d upgrade will fail this while the two layers above still
@@ -148,7 +148,7 @@ def test_every_case_ships_its_expected_files(case) -> None:
     )
 
 
-def test_replay_is_deterministic(tmp_path: Path) -> None:
+def test_replay_is_deterministic(tmp_path: Path):
     """A cache hit gives the same answer as the miss that filled it.
 
     Two replays through one cache directory, so a cache hit has to give the same answer as the
@@ -162,7 +162,7 @@ def test_replay_is_deterministic(tmp_path: Path) -> None:
     assert first.volume == pytest.approx(second.volume, rel=1e-9)
 
 
-def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path) -> None:
+def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path: Path) -> None:
     """The byte layer above can pass by luck.
 
     Capture a case and run the suite in the same second and the raw STEP files

@@ -5,6 +5,7 @@ See SPEC.md, "M5, material presets".
 
 import json
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -30,14 +31,14 @@ def read(path):
     return header, values
 
 
-def export(tmp_path, settings, appearances=None):
+def export(tmp_path: Path, settings, appearances=None):
     part, ctx = replay({"features": CASE}, return_context=True)
     path = tmp_path / "part.mesh"
     export_mesh(part, path, appearances, with_settings(ctx.bodies, settings))
     return part, path
 
 
-def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path) -> None:
+def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path: Path) -> None:
     _, path = export(tmp_path, {"case": {"color": "#ff0000"}})
     header, values = read(path)
     assert header["version"] == 1
@@ -45,7 +46,7 @@ def test_no_finish_writes_version_1_with_no_material_buffer(tmp_path) -> None:
     assert all("material" not in body for body in header["bodies"])
 
 
-def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path) -> None:
+def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path: Path) -> None:
     lid_top = {
         "color": "#00ff00",
         "material": "glossy",
@@ -71,7 +72,7 @@ def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path) -> 
     assert np.all(values[others] == NO_MATERIAL)
 
 
-def test_unknown_presets_are_refused(tmp_path) -> None:
+def test_unknown_presets_are_refused(tmp_path: Path) -> None:
     with pytest.raises(DocumentError, match="unknown material"):
         Document(CASE).apply_edits(
             [{"op": "set_body", "id": "case", "material": "chrome"}], None, "test"
@@ -95,7 +96,7 @@ def test_unknown_presets_are_refused(tmp_path) -> None:
         Document.load(path)
 
 
-def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path) -> None:
+def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path: Path):
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,

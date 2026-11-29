@@ -6,11 +6,12 @@ import pytest
 from build123d import Part
 
 from sprocket_engine.document import Document
+from sprocket_engine.model import JSONObject
 from sprocket_engine.ops.thread import open_ends
 from sprocket_engine.replay import Context, ReplayError, replay
 from sprocket_engine.viewer_files import features_summary
 
-PLATE = [
+PLATE: list[JSONObject] = [
     {"id": "ps", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "plate", "type": "extrude", "profile": "ps", "distance": 6},
 ]

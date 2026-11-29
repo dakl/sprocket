@@ -9,9 +9,10 @@ over x 10..20, y -5..5, z 0..10, so the shared volume is 1000 mm3.
 
 import pytest
 
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BASE_BOX = [
+BASE_BOX: list[JSONObject] = [
     {
         "id": "f1",
         "type": "sketch",
@@ -61,7 +62,7 @@ def test_each_operation_keeps_the_volume_it_should(operation, volume) -> None:
     assert part.volume == pytest.approx(volume, rel=1e-9)
 
 
-def test_an_intersect_of_bodies_that_never_touch_fails() -> None:
+def test_an_intersect_of_bodies_that_never_touch_fails():
     """An intersect of bodies that never touch fails at that feature.
 
     Carrying an empty solid forward would fail several features later and point at the wrong

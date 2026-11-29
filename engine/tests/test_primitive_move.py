@@ -9,6 +9,7 @@ import math
 import pytest
 
 from sprocket_engine.document import Document
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 
@@ -123,7 +124,7 @@ def test_intersect_keeps_the_common_part() -> None:
     assert volume(features) == pytest.approx(500)
 
 
-BAR = {
+BAR: JSONObject = {
     "id": "bar",
     "type": "primitive",
     "shape": "box",
@@ -141,7 +142,7 @@ def test_move_with_base_moves_the_body_itself() -> None:
 
 def test_move_with_tool_leaves_the_original_and_makes_a_new_body() -> None:
     part, ctx = build([BAR, {"id": "m", "type": "move", "tool": "bar", "translate": [0, 30, 0]}])
-    assert [body["id"] for body in ctx.bodies] == ["bar", "m"]
+    assert [body.id for body in ctx.bodies] == ["bar", "m"]
     assert part.volume == pytest.approx(2000)
 
 

@@ -11,10 +11,11 @@ from conftest import running
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import write_step
 from sprocket_engine.mesh import export_mesh, tessellate
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay, with_settings
 from sprocket_engine.rpc import Client
 
-BOARD = {
+BOARD: JSONObject = {
     "features": [
         {
             "id": "s",
@@ -25,7 +26,7 @@ BOARD = {
         {"id": "b", "type": "extrude", "profile": "s", "distance": 2},
     ]
 }
-TRAY = [
+TRAY: list[JSONObject] = [
     {
         "id": "ts",
         "type": "sketch",
@@ -36,33 +37,33 @@ TRAY = [
 ]
 
 
-def write(tmp_path, name, document):
+def write(tmp_path: Path, name, document):
     path = tmp_path / name
     path.write_text(json.dumps(document))
     return path
 
 
-def build(tmp_path, features):
+def build(tmp_path: Path, features):
     document = Document.load(write(tmp_path, "case.sprocket", {"features": features}))
     part, ctx = replay(document.for_replay(), return_context=True)
     return document, part, ctx
 
 
-def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path) -> None:
+def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path: Path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     _, part, ctx = build(
         tmp_path, [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
     )
-    assert [(body["id"], body["reference"]) for body in ctx.bodies] == [
+    assert [(body.id, body.reference) for body in ctx.bodies] == [
         ("ref", True),
         ("tray", False),
     ]
     assert part.volume == pytest.approx(20 * 20 * 4)
-    assert ctx.bodies[0]["shape"].volume == pytest.approx(200)
+    assert ctx.bodies[0].shape.volume == pytest.approx(200)
 
 
 def test_the_mesh_puts_reference_bodies_after_the_part_and_step_leaves_them_out(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     _, part, ctx = build(
@@ -79,7 +80,10 @@ def test_the_mesh_puts_reference_bodies_after_the_part_and_step_leaves_them_out(
     assert import_step(tmp_path / "part.step").volume == pytest.approx(1600)
 
 
-REFERENCED_TRAY = [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
+REFERENCED_TRAY: list[JSONObject] = [
+    {"id": "ref", "type": "reference", "file": "board.sprocket"},
+    *TRAY,
+]
 
 
 def ghosts(header: dict[str, list[dict[str, object]]]) -> list[tuple[object, object]]:
@@ -133,7 +137,7 @@ def test_ghosting_a_body_is_undoable_view_state(tmp_path: Path) -> None:
             _ = client.call("apply_edit", edits=[edit], author="test")
 
 
-def test_a_step_reference_moves_by_translate(tmp_path) -> None:
+def test_a_step_reference_moves_by_translate(tmp_path: Path) -> None:
     export_step(Box(2, 2, 2), tmp_path / "cube.step")
     _, _, ctx = build(
         tmp_path,
@@ -146,10 +150,10 @@ def test_a_step_reference_moves_by_translate(tmp_path) -> None:
             }
         ],
     )
-    assert pytest.approx(5) == ctx.bodies[0]["shape"].center().X
+    assert pytest.approx(5) == ctx.bodies[0].shape.center().X
 
 
-def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path) -> None:
+def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path: Path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     cut = {
         "id": "fit",
@@ -162,13 +166,13 @@ def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path) -> None:
         tmp_path,
         [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY, cut],
     )
-    assert [body["id"] for body in ctx.bodies] == ["ref", "tray"]
+    assert [body.id for body in ctx.bodies] == ["ref", "tray"]
     assert part.volume == pytest.approx(
         1600 - 10 * 10 * 1
     )  # the board's lower 1 mm is inside the tray
 
 
-def test_a_document_that_references_itself_fails_with_a_message(tmp_path) -> None:
+def test_a_document_that_references_itself_fails_with_a_message(tmp_path: Path) -> None:
     path = write(
         tmp_path,
         "loop.sprocket",
@@ -178,7 +182,7 @@ def test_a_document_that_references_itself_fails_with_a_message(tmp_path) -> Non
         replay(Document.load(path).for_replay())
 
 
-def test_the_cache_key_follows_the_referenced_file(tmp_path) -> None:
+def test_the_cache_key_follows_the_referenced_file(tmp_path: Path) -> None:
     board = write(tmp_path, "board.sprocket", BOARD)
     document = Document.load(
         write(
@@ -192,7 +196,7 @@ def test_the_cache_key_follows_the_referenced_file(tmp_path) -> None:
     assert document.for_replay()["features"][0]["source_sha256"] != before
 
 
-def test_check_clearance_reports_distance_and_overlap(tmp_path) -> None:
+def test_check_clearance_reports_distance_and_overlap(tmp_path: Path) -> None:
     write(tmp_path, "board.sprocket", BOARD)
     features = [
         {"id": "ref", "type": "reference", "file": str(tmp_path / "board.sprocket")},
@@ -209,7 +213,9 @@ def test_check_clearance_reports_distance_and_overlap(tmp_path) -> None:
     assert pair["overlap_volume"] == pytest.approx(100)
 
 
-def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside() -> None:
+def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside(
+    tmp_path: Path,
+):
     """The Orange Pi case wraps the board without touching it.
 
     examples/orangepi-case.sprocket: the board is a reference body, the base and the lid are the
@@ -233,12 +239,12 @@ def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside()
 
     document = Document.load(Path(__file__).parents[2] / "examples" / "orangepi-case.sprocket")
     part, ctx = replay(document.for_replay(), return_context=True)
-    assert [(body["id"], body["reference"]) for body in ctx.bodies] == [
+    assert [(body.id, body.reference) for body in ctx.bodies] == [
         ("board", True),
         ("block", False),
         ("lid_block", False),
     ]
-    board, base, lid = (body["shape"] for body in ctx.bodies)
+    board, base, lid = (body.shape for body in ctx.bodies)
     assert part.volume == pytest.approx(base.volume + lid.volume)
     for case in (base, lid):
         assert len(case.solids()) == 1
@@ -279,7 +285,7 @@ def test_the_orange_pi_green_face_entry_selects_exactly_the_picked_face() -> Non
     assert face.area == pytest.approx(5.6)
 
 
-def test_the_mesh_draws_a_reference_where_rotate_and_translate_put_it(tmp_path) -> None:
+def test_the_mesh_draws_a_reference_where_rotate_and_translate_put_it(tmp_path: Path) -> None:
     # The op places a reference by giving it a location, and ocp-tessellate
     # returns a mesh in the shape's own frame plus that location. A mesh that
     # drops the location draws every reference at its file position, so a
@@ -307,11 +313,11 @@ def test_the_mesh_draws_a_reference_where_rotate_and_translate_put_it(tmp_path) 
     vertices = buffers["vertices"].reshape(-1, 3)[used]
     normals = buffers["normals"].reshape(-1, 3)[used]
 
-    box = ctx.bodies[0]["shape"].bounding_box()
+    box = ctx.bodies[0].shape.bounding_box()
     assert vertices.min(axis=0) == pytest.approx([box.min.X, box.min.Y, box.min.Z], abs=1e-3)
     assert vertices.max(axis=0) == pytest.approx([box.max.X, box.max.Y, box.max.Z], abs=1e-3)
     # Normals turn with the part: each one is the normal of a face of the moved board.
-    face_normals = np.array([tuple(face.normal_at()) for face in ctx.bodies[0]["shape"].faces()])
+    face_normals = np.array([tuple(face.normal_at()) for face in ctx.bodies[0].shape.faces()])
     nearest = np.abs(normals @ face_normals.T).max(axis=1)
     assert nearest == pytest.approx(np.ones(len(normals)), abs=1e-4)
 
@@ -323,6 +329,6 @@ def test_a_moved_shape_meshes_in_the_same_place_every_time() -> None:
     # jump: a box at x 95..105 came back at 190..200 on the third call.
     box = Box(10, 10, 10).moved(Location((100, 0, 0)))
     for _ in range(4):
-        vertices = tessellate(box)["vertices"].reshape(-1, 3)
+        vertices = tessellate(box).vertices.reshape(-1, 3)
         assert vertices[:, 0].min() == pytest.approx(95)
         assert vertices[:, 0].max() == pytest.approx(105)

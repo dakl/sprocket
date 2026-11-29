@@ -3,9 +3,10 @@
 import pytest
 
 from sprocket_engine.document import Document
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX = [
+BOX: list[JSONObject] = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
@@ -34,7 +35,7 @@ def test_keep_one_side_of_the_plane(keep, volume, bottom, top) -> None:
     assert part.volume == pytest.approx(volume)
     box = part.bounding_box()
     assert pytest.approx((bottom, top)) == (box.min.Z, box.max.Z)
-    assert [body["id"] for body in ctx.bodies] == ["box"], "a split continues its base's body"
+    assert [body.id for body in ctx.bodies] == ["box"], "a split continues its base's body"
 
 
 def test_both_halves_have_their_own_cut_face() -> None:

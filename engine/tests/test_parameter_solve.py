@@ -7,19 +7,22 @@ rectangle `w` wide and 20 tall, extruded 10, has the volume 200 * w.
 
 import copy
 import sys
+from pathlib import Path
 
 import pytest
 
 from sprocket_engine.document import Document, DocumentError
+from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 pytest.importorskip("planegcs")
+
+from typing import Never
 
 from conftest import running
 from test_sketch_reference import entity, rectangle
 
 from sprocket_engine.rpc import Client
-from typing import Never
 
 
 def box_sketch(width="=w", extra=()):
@@ -54,7 +57,7 @@ def box_sketch(width="=w", extra=()):
     }
 
 
-EXTRUDE = {"id": "x", "type": "extrude", "profile": "s", "distance": 10}
+EXTRUDE: JSONObject = {"id": "x", "type": "extrude", "profile": "s", "distance": 10}
 
 
 def volume(document):
@@ -89,7 +92,9 @@ def test_an_expression_over_a_parameter_follows_too() -> None:
     assert volume(document) == pytest.approx(70 * 20 * 10)
 
 
-def test_a_parameter_no_sketch_uses_does_not_solve_anything(monkeypatch) -> None:
+def test_a_parameter_no_sketch_uses_does_not_solve_anything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from sprocket_engine import solver
 
     def fail(*_args, **_kwargs) -> Never:
@@ -157,7 +162,9 @@ def test_a_value_that_leaves_the_sketch_unsolvable_is_refused_and_changes_nothin
     assert entity(document.features[0], "e1")["p1"] == [40, 0]
 
 
-def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(monkeypatch) -> None:
+def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import sprocket_engine
 
     monkeypatch.setitem(sys.modules, "sprocket_engine.solver", None)
@@ -168,7 +175,7 @@ def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(monke
     assert entity(document.features[0], "e1")["p1"] == [40, 0]
 
 
-def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path) -> None:
+def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path: Path):
     with (
         running(
             {

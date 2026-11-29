@@ -16,16 +16,17 @@ import pytest
 
 from sprocket_engine.document import Document
 from sprocket_engine.mesh import FORMAT
+from sprocket_engine.model import JSONObject
 from sprocket_engine.rpc import Daemon, Session
 from sprocket_engine.web import WebApp, make_server
 
-SKETCH = {
+SKETCH: JSONObject = {
     "id": "s1",
     "type": "sketch",
     "plane": "XY",
     "rect": {"width": 40, "height": 30},
 }
-EXTRUDE = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
+EXTRUDE: JSONObject = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
 
 
 @pytest.fixture
@@ -78,12 +79,12 @@ def feature_ids(base: str) -> list[str]:
     return [entry["id"] for entry in json.loads(get(base, "/features.json"))]
 
 
-def test_serves_the_viewer_files(server) -> None:
+def test_serves_the_viewer_files(server: tuple[str, Daemon]) -> None:
     base, _ = server
     assert b"<title>viewer</title>" in get(base, "/index.html")
 
 
-def test_the_mesh_route_serves_the_built_part(server) -> None:
+def test_the_mesh_route_serves_the_built_part(server: tuple[str, Daemon]) -> None:
     base, _ = server
     header = mesh_header(base)
     assert header["format"] == FORMAT
@@ -95,7 +96,9 @@ def rpc(base: str, method: str, **params) -> dict:
     return reply["result"]
 
 
-def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(server) -> None:
+def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(
+    server: tuple[str, Daemon],
+) -> None:
     base, _ = server
     rpc(
         base,
@@ -107,25 +110,29 @@ def test_an_empty_document_has_no_mesh_and_the_viewer_sees_a_404(server) -> None
     assert caught.value.code == 404
 
 
-def test_the_timeline_carries_each_full_feature_for_the_parameter_form(server) -> None:
+def test_the_timeline_carries_each_full_feature_for_the_parameter_form(
+    server: tuple[str, Daemon],
+) -> None:
     base, _ = server
     entries = json.loads(get(base, "/features.json"))
     assert entries[1]["feature"] == EXTRUDE
     assert [entry["active"] for entry in entries] == [True, True]
 
 
-def test_the_schemas_route_lists_every_op(server) -> None:
+def test_the_schemas_route_lists_every_op(server: tuple[str, Daemon]) -> None:
     base, _ = server
     assert {"sketch", "extrude", "fillet"} <= set(json.loads(get(base, "/schemas.json")))
 
 
-def test_rpc_route_takes_the_daemons_methods(server) -> None:
+def test_rpc_route_takes_the_daemons_methods(server: tuple[str, Daemon]) -> None:
     base, _ = server
     reply = post(base, "/rpc", {"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert reply["result"]["ok"] is True
 
 
-def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(server) -> None:
+def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(
+    server: tuple[str, Daemon],
+) -> None:
     base, _ = server
     feature = {
         "id": "f3",
@@ -146,7 +153,7 @@ def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(server) -> Non
     assert mesh_header(base)["counts"]["faces"] == 6
 
 
-def test_a_page_on_another_origin_cannot_edit_the_document(server) -> None:
+def test_a_page_on_another_origin_cannot_edit_the_document(server: tuple[str, Daemon]):
     """Any web page in the user's browser can reach 127.0.0.1.
 
     A simple POST needs no permission from the server, so the server has to check.
@@ -164,7 +171,9 @@ def test_a_page_on_another_origin_cannot_edit_the_document(server) -> None:
     assert "result" in allowed
 
 
-def test_opening_another_document_at_the_same_revision_serves_its_mesh(server, tmp_path) -> None:
+def test_opening_another_document_at_the_same_revision_serves_its_mesh(
+    server: tuple[str, Daemon], tmp_path: Path
+):
     """Both documents are at revision 0.
 
     A mesh cached by revision alone would keep serving the box.
@@ -237,7 +246,7 @@ def get_with_headers(base: str, route: str, headers: dict | None = None):
         return error.code, dict(error.headers), error.read()
 
 
-def test_the_export_route_hands_the_part_over_as_a_download(server) -> None:
+def test_the_export_route_hands_the_part_over_as_a_download(server: tuple[str, Daemon]) -> None:
     """A 40 x 30 x 10 box: a box is 12 triangles and 8 corners, whatever the writer does."""
     import io
     import re
@@ -264,7 +273,7 @@ def test_the_export_route_hands_the_part_over_as_a_download(server) -> None:
     assert len(re.findall(r"<vertex ", model)) == 8
 
 
-def test_the_export_route_refuses_what_it_cannot_serve(server) -> None:
+def test_the_export_route_refuses_what_it_cannot_serve(server: tuple[str, Daemon]) -> None:
     base, _ = server
     assert get_with_headers(base, "/export?format=obj")[0] == 400
     assert get_with_headers(base, "/export")[0] == 400

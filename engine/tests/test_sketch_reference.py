@@ -10,11 +10,13 @@ inner rectangle must sit follows from the dimension.
 
 import copy
 import math
+from pathlib import Path
 
 import pytest
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.replay import replay
+from sprocket_engine.model import JSONObject
+from sprocket_engine.replay import failed_feature, replay
 
 pytest.importorskip("planegcs")
 
@@ -50,7 +52,7 @@ def rectangle(left, bottom, right, top, extra=()):
 # The outer rectangle hangs off the origin by its bottom right corner, so its
 # left edge sits at -width. Changing the width moves that edge, which is what a
 # dimension to it has to follow.
-OUTER = {
+OUTER: JSONObject = {
     "id": "f1",
     "type": "sketch",
     "plane": "XY",
@@ -71,9 +73,9 @@ OUTER = {
         ],
     ),
 }
-INNER = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(-90, 10, -20, 40)}
-GAP = {"id": "gap", "kind": "distance_x", "a": "e1.p0", "b": "e4.p1", "value": 10}
-LEFT_OF_OUTER = {"sketch": "f1", "entity": "e4"}
+INNER: JSONObject = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(-90, 10, -20, 40)}
+GAP: JSONObject = {"id": "gap", "kind": "distance_x", "a": "e1.p0", "b": "e4.p1", "value": 10}
+LEFT_OF_OUTER: JSONObject = {"sketch": "f1", "entity": "e4"}
 
 
 def document():
@@ -104,7 +106,7 @@ def built(document):
     return replay(document.for_replay(), return_context=True)[1]
 
 
-def test_a_line_is_projected_to_where_the_planes_put_it() -> None:
+def test_a_line_is_projected_to_where_the_planes_put_it():
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -123,7 +125,7 @@ def test_a_line_is_projected_to_where_the_planes_put_it() -> None:
     }
 
 
-def test_an_edge_that_runs_straight_at_the_plane_has_no_projection() -> None:
+def test_an_edge_that_runs_straight_at_the_plane_has_no_projection():
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -131,7 +133,7 @@ def test_an_edge_that_runs_straight_at_the_plane_has_no_projection() -> None:
         project_edge(Edge.make_line((3, 4, 0), (3, 4, 9)), B3dPlane.XY)
 
 
-def test_a_slanted_line_projects_by_dropping_the_height() -> None:
+def test_a_slanted_line_projects_by_dropping_the_height():
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -139,7 +141,7 @@ def test_a_slanted_line_projects_by_dropping_the_height() -> None:
     assert projected == {"kind": "line", "p0": [0.0, 0.0], "p1": [30.0, 40.0]}
 
 
-def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane() -> None:
+def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane():
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -153,7 +155,7 @@ def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane() -> None:
         project_edge(ring, B3dPlane.XZ)
 
 
-def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below() -> None:
+def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below():
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -336,7 +338,9 @@ def test_a_source_that_no_longer_exists_names_the_reference() -> None:
     doc.features[1]["entities"][-1]["reference"] = {"sketch": "f1", "entity": "e9"}
     with pytest.raises(Exception, match="reference 'e5' of sketch 'f2'") as caught:
         replay(doc.for_replay())
-    assert caught.value.feature_id == "f2"
+    failed = failed_feature(caught.value)
+    assert failed is not None
+    assert failed.feature_id == "f2"
 
 
 def test_the_sketch_a_reference_names_cannot_be_deleted() -> None:
@@ -384,7 +388,7 @@ def test_a_body_edge_is_projected_onto_a_sketch_above_it() -> None:
     assert sorted([added["p0"], added["p1"]]) == [[20, -15], [20, 15]]
 
 
-def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path) -> None:
+def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path: Path) -> None:
     with (
         running({"features": [OUTER, INNER], "rollback_index": 2}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -415,7 +419,7 @@ def test_the_daemon_projects_for_a_viewer_and_an_agent(tmp_path) -> None:
             )
 
 
-def test_the_agent_tool_adds_a_reference(tmp_path) -> None:
+def test_the_agent_tool_adds_a_reference(tmp_path: Path) -> None:
     from sprocket_engine import mcp_server
 
     assert "sketch_add_reference" in mcp_server.SKETCH_TOOL_NAMES

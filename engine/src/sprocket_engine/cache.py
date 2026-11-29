@@ -16,12 +16,16 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from build123d import Part, Shape, Sketch, export_brep, import_brep
+from build123d import Compound, Part, Sketch
+from build123d.topology import Shape
+from OCP.TopoDS import TopoDS, TopoDS_Shape
 
-from . import ENGINE_VERSIONS
+from sprocket_engine.b3d import export_brep, import_brep
+from sprocket_engine.model import JSONObject
+from sprocket_engine.versions import ENGINE_VERSIONS
 
 
-def feature_cache_key(feature: dict, dependency_keys: list[str]) -> str:
+def feature_cache_key(feature: JSONObject, dependency_keys: list[str]) -> str:
     """The key of one feature's result.
 
     `dependency_keys` are the keys of the earlier features this one names (see
@@ -49,24 +53,25 @@ _pruned: set[Path] = set()
 # pays on every rebuild. The directory is in the key so that a hit always means
 # the file is on disk too: a new directory starts empty, as it does on disk.
 MEMORY_ENTRIES = 4096
-_memory: OrderedDict[tuple[Path, str], Shape] = OrderedDict()
+_memory: OrderedDict[tuple[Path, str], Part | Sketch] = OrderedDict()
 
 
-def _remember(key: tuple[Path, str], shape: Shape) -> None:
+def _remember(key: tuple[Path, str], shape: Part | Sketch) -> None:
     _memory[key] = shape
     _memory.move_to_end(key)
     while len(_memory) > MEMORY_ENTRIES:
-        _memory.popitem(last=False)
+        _ = _memory.popitem(last=False)
 
 
-def _fresh(shape: Shape) -> Shape:
+def _fresh(shape: Compound | Shape[TopoDS_Shape]) -> Part | Sketch:
     """A new wrapper on the same geometry, cast as `get` documents.
 
     The geometry (the TShape) is shared. The location handle and the Python
     object are new, so a caller that moves or labels what it got in place does
-    not change what the next hit returns.
+    not change what the next hit returns. Every op's result is a Compound, so
+    that is what a cache file holds.
     """
-    wrapped = shape.wrapped.Located(shape.wrapped.Location())
+    wrapped = TopoDS.Compound(shape.wrapped.Located(shape.wrapped.Location()))
     return (Part if shape.solids() else Sketch)(wrapped)
 
 
@@ -95,7 +100,7 @@ def prune(cache_dir: Path, max_age: float = MAX_AGE_SECONDS, max_bytes: int = MA
         except FileNotFoundError:
             pass
 
-    entries = []
+    entries: list[tuple[float, int, Path]] = []
     for path in cache_dir.glob("*.brep"):
         try:
             stat = path.stat()
@@ -116,19 +121,22 @@ def prune(cache_dir: Path, max_age: float = MAX_AGE_SECONDS, max_bytes: int = MA
 
 
 class BrepCache:
+    """One BREP file per feature result, named by its cache key."""
+
     def __init__(self, cache_dir: Path) -> None:
-        self.cache_dir = cache_dir
+        """Use `cache_dir`, making it if it does not exist."""
+        self.cache_dir: Path = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         resolved = cache_dir.resolve()
-        self._resolved = resolved
+        self._resolved: Path = resolved
         if resolved not in _pruned:
             _pruned.add(resolved)
-            prune(cache_dir)
+            _ = prune(cache_dir)
 
     def _path(self, key: str) -> Path:
         return self.cache_dir / f"{key}.brep"
 
-    def get(self, key: str) -> Shape | None:
+    def get(self, key: str) -> Part | Sketch | None:
         """The cached shape cast back to the class its op returned.
 
         A cached shape has to come back as the build123d class its algebra operators expect,
@@ -154,10 +162,11 @@ class BrepCache:
         except (FileNotFoundError, ValueError):
             # Missing, or pruned by another process between the two calls.
             return None
-        _remember((self._resolved, key), shape)
-        return _fresh(shape)
+        fresh = _fresh(shape)
+        _remember((self._resolved, key), fresh)
+        return _fresh(fresh)
 
-    def put(self, key: str, shape: Shape) -> None:
+    def put(self, key: str, shape: Compound) -> None:
         """Writes to a temporary name and renames it into place.
 
         Every open document shares the folder, so a reader must never see half a
@@ -165,6 +174,6 @@ class BrepCache:
         """
         path = self._path(key)
         partial = path.with_suffix(f".{os.getpid()}.partial")
-        export_brep(shape, partial)
-        partial.replace(path)
+        _ = export_brep(shape, partial)
+        _ = partial.replace(path)
         _remember((self._resolved, key), _fresh(shape))

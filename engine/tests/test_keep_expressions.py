@@ -4,15 +4,17 @@ The stored "=param" fields it did not change must stay expressions.
 """
 
 import copy
+from pathlib import Path
 
 import pytest
 from conftest import running
 
 from sprocket_engine.document import Document, resolve_value
+from sprocket_engine.model import JSONObject
 from sprocket_engine.rpc import Client
 
-PARAMETERS = {"pcb_l": 40, "pcb_w": 20, "r": 3}
-SKETCH = {
+PARAMETERS: JSONObject = {"pcb_l": 40, "pcb_w": 20, "r": 3}
+SKETCH: JSONObject = {
     "id": "s",
     "type": "sketch",
     "plane": "XY",
@@ -66,7 +68,7 @@ def test_the_untouched_fields_still_follow_a_parameter_change() -> None:
     assert resolved["entities"][4]["c"] == [25, 10]
 
 
-def test_the_daemon_reply_names_the_replaced_link(tmp_path) -> None:
+def test_the_daemon_reply_names_the_replaced_link(tmp_path: Path) -> None:
     with (
         running(
             {"features": [copy.deepcopy(SKETCH)], "parameters": PARAMETERS}, tmp_path
