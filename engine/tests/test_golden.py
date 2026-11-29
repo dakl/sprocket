@@ -17,6 +17,7 @@ them worth locking: see tests/golden/README.md.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from build123d import import_step
@@ -36,6 +37,9 @@ from golden_support import (
     write_step,
     write_stl,
 )
+
+if TYPE_CHECKING:
+    from conftest import Payload
 
 
 @pytest.fixture(scope="module")
@@ -143,12 +147,14 @@ def test_every_case_ships_its_expected_files(case) -> None:
             f"{case} has no {name}, run make golden-update CASE={case}"
         )
 
-    assert set(capture_identity(case)) == set(engine_identity()), (
+    captured = capture_identity(case)
+    assert captured is not None
+    assert set(captured) == set(engine_identity()), (
         f"{case}'s {CAPTURE_STAMP} does not describe the same fields as engine_identity()"
     )
 
 
-def test_replay_is_deterministic(tmp_path: Path):
+def test_replay_is_deterministic(tmp_path: Path) -> None:
     """A cache hit gives the same answer as the miss that filled it.
 
     Two replays through one cache directory, so a cache hit has to give the same answer as the
@@ -156,9 +162,11 @@ def test_replay_is_deterministic(tmp_path: Path):
     """
     from sprocket_engine.replay import replay
 
-    doc = document("rect_extrude")
+    doc: Payload = document("rect_extrude")
     first = replay(doc, cache_dir=tmp_path / "cache")
+    assert first is not None
     second = replay(doc, cache_dir=tmp_path / "cache")
+    assert second is not None
     assert first.volume == pytest.approx(second.volume, rel=1e-9)
 
 

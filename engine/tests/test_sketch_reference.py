@@ -15,18 +15,17 @@ from pathlib import Path
 import pytest
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import failed_feature, replay
 
 pytest.importorskip("planegcs")
 
-from conftest import running
+from conftest import Client, Payload, running
 
-from sprocket_engine.rpc import Client, RpcError
+from sprocket_engine.rpc import RpcError
 from sprocket_engine.sketch_reference import project_edge
 
 
-def rectangle(left, bottom, right, top, extra=()):
+def rectangle(left, bottom, right, top, extra=()) -> Payload:
     """A joined, level, upright rectangle of four lines. e4 is the left edge, drawn down."""
     return {
         "entities": [
@@ -52,7 +51,7 @@ def rectangle(left, bottom, right, top, extra=()):
 # The outer rectangle hangs off the origin by its bottom right corner, so its
 # left edge sits at -width. Changing the width moves that edge, which is what a
 # dimension to it has to follow.
-OUTER: JSONObject = {
+OUTER: Payload = {
     "id": "f1",
     "type": "sketch",
     "plane": "XY",
@@ -73,16 +72,16 @@ OUTER: JSONObject = {
         ],
     ),
 }
-INNER: JSONObject = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(-90, 10, -20, 40)}
-GAP: JSONObject = {"id": "gap", "kind": "distance_x", "a": "e1.p0", "b": "e4.p1", "value": 10}
-LEFT_OF_OUTER: JSONObject = {"sketch": "f1", "entity": "e4"}
+INNER: Payload = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(-90, 10, -20, 40)}
+GAP: Payload = {"id": "gap", "kind": "distance_x", "a": "e1.p0", "b": "e4.p1", "value": 10}
+LEFT_OF_OUTER: Payload = {"sketch": "f1", "entity": "e4"}
 
 
 def document():
     return Document(copy.deepcopy([OUTER, INNER]), 2, {})
 
 
-def entity(feature, entity_id):
+def entity(feature, entity_id) -> Payload:
     return next(item for item in feature["entities"] if item["id"] == entity_id)
 
 
@@ -106,7 +105,7 @@ def built(document):
     return replay(document.for_replay(), return_context=True)[1]
 
 
-def test_a_line_is_projected_to_where_the_planes_put_it():
+def test_a_line_is_projected_to_where_the_planes_put_it() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -125,7 +124,7 @@ def test_a_line_is_projected_to_where_the_planes_put_it():
     }
 
 
-def test_an_edge_that_runs_straight_at_the_plane_has_no_projection():
+def test_an_edge_that_runs_straight_at_the_plane_has_no_projection() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -133,7 +132,7 @@ def test_an_edge_that_runs_straight_at_the_plane_has_no_projection():
         project_edge(Edge.make_line((3, 4, 0), (3, 4, 9)), B3dPlane.XY)
 
 
-def test_a_slanted_line_projects_by_dropping_the_height():
+def test_a_slanted_line_projects_by_dropping_the_height() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -141,7 +140,7 @@ def test_a_slanted_line_projects_by_dropping_the_height():
     assert projected == {"kind": "line", "p0": [0.0, 0.0], "p1": [30.0, 40.0]}
 
 
-def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane():
+def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
@@ -155,15 +154,17 @@ def test_a_circle_projects_to_a_circle_only_onto_a_parallel_plane():
         project_edge(ring, B3dPlane.XZ)
 
 
-def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below():
+def test_a_quarter_arc_keeps_its_ends_and_its_direction_seen_from_below() -> None:
     from build123d import Edge
     from build123d import Plane as B3dPlane
 
     quarter = Edge.make_circle(10, B3dPlane.XY, start_angle=0, end_angle=90)
-    up = project_edge(quarter, B3dPlane.XY)
+    up: Payload = project_edge(quarter, B3dPlane.XY)
     assert (up["a0"], up["a1"]) == pytest.approx((0, math.pi / 2))
     # The plane facing -Z flips v, so the same arc runs from -90 to 0 degrees there.
-    down = project_edge(quarter, B3dPlane(origin=(0, 0, 0), z_dir=(0, 0, -1), x_dir=(1, 0, 0)))
+    down: Payload = project_edge(
+        quarter, B3dPlane(origin=(0, 0, 0), z_dir=(0, 0, -1), x_dir=(1, 0, 0))
+    )
     assert (down["a0"], down["a1"]) == pytest.approx((-math.pi / 2, 0))
     assert down["c"] == [0.0, 0.0]
     assert down["r"] == 10
@@ -188,7 +189,8 @@ def test_projecting_the_same_edge_twice_is_refused() -> None:
 
 
 def test_a_projected_entity_cannot_be_edited_only_removed() -> None:
-    doc = document()
+    doc: Payload = document()
+    assert doc is not None
     project(doc)
     with pytest.raises(DocumentError, match="locked"):
         doc.apply_edits(
@@ -291,7 +293,7 @@ def test_the_dimension_to_the_outer_edge_survives_a_change_of_the_outer_width() 
 def test_a_reference_is_not_a_region_so_profiles_do_not_change() -> None:
     from sprocket_engine.ops.sketch import sketch_profiles
 
-    doc = document()
+    doc: Payload = document()
     before = sketch_profiles(doc.features[1])
     project(doc)
     assert sketch_profiles(doc.features[1]) == before
@@ -302,11 +304,11 @@ def test_the_solver_holds_a_reference_still_while_the_rest_is_dragged() -> None:
 
     doc = document()
     project(doc)
-    sketch = {
+    sketch: Payload = {
         "entities": doc.features[1]["entities"],
         "constraints": [{"kind": "coincident", "a": "e1.p0", "b": "e5.p1"}],
     }
-    result = solver.solve(sketch)
+    result: Payload = solver.solve(sketch)
     assert result["ok"]
     # Joined to the reference's lower end, the inner corner moves to it and the
     # reference stays.
@@ -317,7 +319,7 @@ def test_the_solver_holds_a_reference_still_while_the_rest_is_dragged() -> None:
 def test_distance_y_is_signed_from_a_to_b() -> None:
     from sprocket_engine import solver
 
-    sketch = {
+    sketch: Payload = {
         "entities": [
             {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [5, 5]},
             {"id": "e2", "kind": "line", "p0": [1, 1], "p1": [9, 9]},
@@ -327,13 +329,14 @@ def test_distance_y_is_signed_from_a_to_b() -> None:
             {"kind": "distance_y", "a": "e1.p0", "b": "e2.p1", "value": -4},
         ],
     }
-    result = solver.solve(sketch)
+    result: Payload = solver.solve(sketch)
     assert result["ok"]
     assert entity(result["sketch"], "e2")["p1"][1] == pytest.approx(-4)
 
 
 def test_a_source_that_no_longer_exists_names_the_reference() -> None:
-    doc = document()
+    doc: Payload = document()
+    assert doc is not None
     project(doc)
     doc.features[1]["entities"][-1]["reference"] = {"sketch": "f1", "entity": "e9"}
     with pytest.raises(Exception, match="reference 'e5' of sketch 'f2'") as caught:
@@ -371,7 +374,7 @@ def test_a_body_edge_is_projected_onto_a_sketch_above_it() -> None:
         {},
     )
     # The box spans u -20..20, v -15..15, so its right-hand top edge is the line u = 20.
-    edge = {"select": [{"op": "edges"}, {"op": "nearest_to", "point": [20, 0, 10]}]}
+    edge: Payload = {"select": [{"op": "edges"}, {"op": "nearest_to", "point": [20, 0, 10]}]}
     doc.apply_edits(
         [
             {
@@ -427,7 +430,7 @@ def test_the_agent_tool_adds_a_reference(tmp_path: Path) -> None:
         running({"features": [OUTER, INNER], "rollback_index": 2}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
     ):
-        reply = mcp_server.call(
+        reply: Payload = mcp_server.call(
             client, "sketch_add_reference", {"feature": "f2", "source": LEFT_OF_OUTER}
         )
         assert "e5" in reply[0].text
@@ -437,7 +440,8 @@ def test_the_viewer_files_draw_a_sketch_as_solved_around_its_references() -> Non
     from sprocket_engine.replay import build_shape
     from sprocket_engine.viewer_files import features_summary
 
-    doc = document()
+    doc: Payload = document()
+    assert doc is not None
     reference = project(doc)
     doc.apply_edits(
         [
@@ -459,8 +463,9 @@ def test_the_viewer_files_draw_a_sketch_as_solved_around_its_references() -> Non
     # A change in f1 that skips the solver, as an `update` from a viewer would: f2
     # is left stale on purpose.
     doc.features[0]["entities"][3]["p0"] = [-130, 60]
+    assert doc is not None
     doc.features[0]["entities"][3]["p1"] = [-130, 0]
-    replayable = doc.for_replay()
+    replayable: Payload = doc.for_replay()
     _, failed, ctx = build_shape(replayable["features"], replayable["rollback_index"], None)
     assert failed is None
     summary = {entry["id"]: entry for entry in features_summary(doc, failed, ctx)}

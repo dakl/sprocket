@@ -8,18 +8,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 from build123d import Mesher, import_step
-from conftest import running
+from conftest import Client, Payload, running
 from mcp import ClientSession
 
 from sprocket_engine.cli import _build_document
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import write_3mf, write_step, write_stl_dir
 from sprocket_engine.mesh import NO_COLOUR, export_mesh
-from sprocket_engine.model import JSONObject
-from sprocket_engine.replay import replay, with_settings
-from sprocket_engine.rpc import Client
+from sprocket_engine.replay import build_shape, replay, with_settings
 
-CASE: list[JSONObject] = [
+CASE: Payload = [
     {"id": "cs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "case", "type": "extrude", "profile": "cs", "distance": 10},
     {
@@ -30,7 +28,7 @@ CASE: list[JSONObject] = [
     },
     {"id": "lid", "type": "extrude", "profile": "ls", "distance": 2},
 ]
-SETTINGS: JSONObject = {
+SETTINGS: Payload = {
     "case": {"name": "Case", "color": "#ff0000"},
     "lid": {"name": "Lid", "visible": False},
 }
@@ -43,6 +41,7 @@ def bodies_of(features, settings=None):
 
 def test_two_unjoined_extrudes_are_two_bodies_in_one_compound() -> None:
     part, bodies = bodies_of(CASE)
+    assert part is not None
     assert [body.id for body in bodies] == ["case", "lid"]
     assert part.volume == pytest.approx(4000 + math.pi * 9 * 2)
     # Face order runs body by body, which the mesh and picking rely on.
@@ -98,6 +97,7 @@ def read_mesh(path):
 
 def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
+    assert part is not None
     lid_top = {
         "color": "#00ff00",
         "select": {
@@ -108,6 +108,7 @@ def test_the_mesh_lists_bodies_in_face_order_with_colours(tmp_path: Path) -> Non
         },
     }
     header, colours = read_mesh_after(export_mesh, part, bodies, [lid_top], tmp_path)
+    assert colours is not None
     assert [(body["name"], body["faces"], body["visible"]) for body in header["bodies"]] == [
         ("Case", 6, True),
         ("Lid", 3, False),
@@ -132,6 +133,7 @@ def read_mesh_after(export, part, bodies, appearances, tmp_path: Path):
 
 def test_step_carries_body_names_and_colours(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE, SETTINGS)
+    assert part is not None
     write_step(part, tmp_path / "part.step", bodies)
     children = import_step(tmp_path / "part.step").children
     assert [child.label for child in children] == ["Case", "Lid"]
@@ -140,6 +142,7 @@ def test_step_carries_body_names_and_colours(tmp_path: Path) -> None:
 
 def test_a_plain_one_body_step_is_not_relabelled(tmp_path: Path) -> None:
     part, bodies = bodies_of(CASE[:2])
+    assert part is not None
     write_step(part, tmp_path / "with.step", bodies)
     write_step(part, tmp_path / "without.step")
 
@@ -177,14 +180,14 @@ def test_set_body_validates_and_undo_restores(tmp_path: Path) -> None:
     document.restore(before, "test")
     assert document.bodies == {}
     path = tmp_path / "d.sprocket"
-    document.set_visibility("case", False)
+    document.set_visibility("case", visible=False)
     document.save(path)
     assert Document.load(path).bodies == {"case": {"visible": False}}
     with pytest.raises(DocumentError, match="use set_visibility"):
         document.apply_edits([{"op": "set_body", "id": "case", "visible": True}], None, "test")
 
 
-def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path: Path):
+def test_hiding_a_body_is_undoable_view_state_with_no_log_entry(tmp_path: Path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -212,7 +215,7 @@ def test_hiding_a_body_tells_the_viewer_without_a_rebuild(
     The mesh has every body in it, so the viewer redraws from the one on
     screen instead of fetching it again, and the engine keeps its build.
     """
-    import sprocket_engine.rpc as rpc
+    from sprocket_engine import rpc
 
     with (
         running({"features": CASE}, tmp_path) as daemon,
@@ -221,7 +224,7 @@ def test_hiding_a_body_tells_the_viewer_without_a_rebuild(
         before = client.call("get_timeline")["revision"]
         client.call("get_bodies")  # builds the revision on screen
         builds = []
-        real = rpc.build_shape
+        real = build_shape
         monkeypatch.setattr(rpc, "build_shape", lambda *a, **k: builds.append(1) or real(*a, **k))
 
         reply = client.call("set_visibility", id="lid", visible=False)
@@ -251,7 +254,7 @@ def test_cli_build_reports_bodies_and_writes_3mf(tmp_path: Path) -> None:
     assert (tmp_path / "two.3mf").stat().st_size > 0
 
 
-def test_daemon_get_bodies_and_set_body(tmp_path: Path):
+def test_daemon_get_bodies_and_set_body(tmp_path: Path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -277,8 +280,8 @@ def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_pat
         named = await session.call_tool(
             "set_body", {"id": "lid", "name": "Lid", "color": "#00ff00"}
         )
-        listed = await session.call_tool("get_bodies", {})
-        plane = await session.call_tool(
+        listed: Payload = await session.call_tool("get_bodies", {})
+        plane: Payload = await session.call_tool(
             "resolve_plane", {"plane": {"feature": "case", "face": top}}
         )
         return named, listed, plane
@@ -294,7 +297,7 @@ def test_an_agent_reads_and_sets_bodies_and_resolves_a_plane_through_mcp(tmp_pat
 
 
 def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_path: Path) -> None:
-    top = {
+    top: Payload = {
         "color": "#00ff00",
         "select": {"select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}]},
     }
@@ -313,7 +316,7 @@ def test_set_appearances_replaces_face_colours_and_undo_brings_them_back(tmp_pat
 def test_get_face_appearance_names_the_entries_on_a_face_and_a_box_that_picks_it_alone(
     tmp_path: Path,
 ) -> None:
-    everything = {"color": "#00ff00", "select": {"select": [{"op": "faces"}]}}
+    everything: Payload = {"color": "#00ff00", "select": {"select": [{"op": "faces"}]}}
     with (
         running({"features": CASE[:2]}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,

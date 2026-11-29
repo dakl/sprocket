@@ -9,12 +9,12 @@ to one op and not the other is the mistake worth catching.
 """
 
 import pytest
+from conftest import Payload
 
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 from sprocket_engine.selectors import SelectorError
 
-BOX: list[JSONObject] = [
+BOX: Payload = [
     {
         "id": "f1",
         "type": "sketch",
@@ -24,10 +24,10 @@ BOX: list[JSONObject] = [
     {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
 ]
 
-SIZES: JSONObject = {"fillet": {"radius": 2}, "chamfer": {"length": 2}}
+SIZES: Payload = {"fillet": {"radius": 2}, "chamfer": {"length": 2}}
 
 
-def document_with(op: str, selector: dict) -> dict:
+def document_with(op: str, selector: dict) -> Payload:
     return {
         "schema_version": 1,
         "units": {"length": "mm"},
@@ -39,13 +39,13 @@ def document_with(op: str, selector: dict) -> dict:
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op):
+def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op) -> None:
     """An upstream edit can leave a stored selector matching nothing.
 
     Replaying it as a no-op gives back the part before the feature, which looks like
     the edit was never made rather than like it broke.
     """
-    selector = {
+    selector: Payload = {
         "from": "part",
         "select": [{"op": "edges"}, {"op": "slice", "start": 99}],
     }
@@ -54,12 +54,12 @@ def test_a_selector_matching_no_edges_fails_rather_than_doing_nothing(op):
 
 
 @pytest.mark.parametrize("op", sorted(SIZES))
-def test_a_selector_landing_on_faces_says_so(op):
+def test_a_selector_landing_on_faces_says_so(op) -> None:
     """A selector that lands on faces says so.
 
     `edges` is a field name, not something the schema can enforce: a chain starting with `faces`
     is a valid selector that this op cannot use.
     """
-    selector = {"from": "part", "select": [{"op": "faces"}, {"op": "first"}]}
+    selector: Payload = {"from": "part", "select": [{"op": "faces"}, {"op": "first"}]}
     with pytest.raises(SelectorError, match="expected edges"):
         replay(document_with(op, selector))

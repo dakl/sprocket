@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from conftest import ALL_EDGES, EXTRUDE, SKETCH, running
+from conftest import ALL_EDGES, EXTRUDE, SKETCH, Client, Payload, document_file, running
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.rpc import STALE_REVISION, Client, Daemon, RpcError, Session
+from sprocket_engine.rpc import STALE_REVISION, Daemon, RpcError, Session
 
 
-def insert(feature, **params):
+def insert(feature, **params) -> Payload:
     return {"edits": [{"op": "insert", "feature": feature}], **params}
 
 
@@ -30,7 +30,7 @@ def test_a_fillet_that_does_not_build_is_reported_as_a_failure(client: Client) -
     But a bare success is what sent an agent off measuring the part without
     the fillet, so the reply has to name the feature that failed.
     """
-    bad = {
+    bad: Payload = {
         "id": "f1",
         "type": "fillet",
         "base": "e1",
@@ -42,13 +42,13 @@ def test_a_fillet_that_does_not_build_is_reported_as_a_failure(client: Client) -
 
 
 def test_a_fillet_that_builds_reports_the_new_volume(client: Client) -> None:
-    good = {"id": "f1", "type": "fillet", "base": "e1", "radius": 3, "edges": ALL_EDGES}
+    good: Payload = {"id": "f1", "type": "fillet", "base": "e1", "radius": 3, "edges": ALL_EDGES}
     result = client.call("apply_edit", **insert(good))
     assert result["built"]["ok"] is True
     assert result["built"]["volume"] < 12000.0
 
 
-def test_preview_returns_no_measurements_when_the_feature_fails(client: Client):
+def test_preview_returns_no_measurements_when_the_feature_fails(client: Client) -> None:
     """A failed preview carries the reason and nothing else.
 
     A number beside `would_build: false` is a number somebody reads as the answer, so a failed
@@ -69,7 +69,7 @@ def test_preview_returns_no_measurements_when_the_feature_fails(client: Client):
     assert client.call("get_document")["revision"] == 0
 
 
-def test_preview_does_not_change_the_document(client: Client):
+def test_preview_does_not_change_the_document(client: Client) -> None:
     good = {
         "id": "try",
         "type": "fillet",
@@ -84,7 +84,7 @@ def test_preview_does_not_change_the_document(client: Client):
     ]
 
 
-def test_a_stale_edit_comes_back_with_the_current_document(client: Client):
+def test_a_stale_edit_comes_back_with_the_current_document(client: Client) -> None:
     """A stale-revision rejection carries what the client needs to rebase.
 
     One round trip, not two: the rejection carries what the client needs to rebase, so a losing
@@ -94,9 +94,10 @@ def test_a_stale_edit_comes_back_with_the_current_document(client: Client):
     with pytest.raises(RpcError) as caught:
         client.call("set_parameter", name="height", value=20, base_revision=0)
     assert caught.value.code == STALE_REVISION
-    assert caught.value.data["based_on"] == 0
-    assert caught.value.data["current"] == 1
-    assert caught.value.data["document"]["parameters"] == {"width": 40}
+    data: Payload = caught.value.data
+    assert data["based_on"] == 0
+    assert data["current"] == 1
+    assert data["document"]["parameters"] == {"width": 40}
 
 
 def test_a_parameter_change_rebuilds_the_part(client: Client) -> None:
@@ -108,14 +109,14 @@ def test_a_parameter_change_rebuilds_the_part(client: Client) -> None:
     assert client.call("measure")["volume"] == pytest.approx(40 * 30 * 25)
 
 
-def test_an_edit_is_saved_to_disk_before_the_reply(client: Client, daemon: Daemon):
+def test_an_edit_is_saved_to_disk_before_the_reply(client: Client, daemon: Daemon) -> None:
     """The file on disk is always the revision the reply names.
 
     A crashed app must lose nothing an agent did, so the file on disk is always the revision the
     reply names.
     """
     revision = client.call("set_parameter", name="width", value=40)["revision"]
-    saved = json.loads(daemon.session.document.path.read_text())
+    saved = json.loads(document_file(daemon).read_text())
     assert saved["revision"] == revision
     assert saved["parameters"] == {"width": 40}
 
@@ -159,10 +160,12 @@ def test_get_schemas_covers_every_registered_op(client: Client) -> None:
 
 
 def test_an_empty_document_says_so_rather_than_failing_obscurely(tmp_path: Path) -> None:
-    with running({"features": [], "rollback_index": 0}, tmp_path) as daemon:
-        with Client(daemon.socket_path) as connected:
-            with pytest.raises(RpcError, match="builds to nothing"):
-                connected.call("measure")
+    with (
+        running({"features": [], "rollback_index": 0}, tmp_path) as daemon,
+        Client(daemon.socket_path) as connected,
+        pytest.raises(RpcError, match="builds to nothing"),
+    ):
+        connected.call("measure")
 
 
 def test_a_broken_feature_is_named_rather_than_called_no_geometry(tmp_path: Path) -> None:
@@ -175,10 +178,12 @@ def test_a_broken_feature_is_named_rather_than_called_no_geometry(tmp_path: Path
     # one bad sketch would not do, because the replay trims back to the last
     # feature that made a solid and so never runs the sketch at all.
     broken = {"features": [SKETCH, {**EXTRUDE, "distance": 0}], "rollback_index": 2}
-    with running(broken, tmp_path) as daemon:
-        with Client(daemon.socket_path) as connected:
-            with pytest.raises(RpcError, match="'e1' does not build"):
-                connected.call("describe_geometry")
+    with (
+        running(broken, tmp_path) as daemon,
+        Client(daemon.socket_path) as connected,
+        pytest.raises(RpcError, match="'e1' does not build"),
+    ):
+        connected.call("describe_geometry")
 
 
 def test_shutdown_removes_the_socket_file(daemon: Daemon) -> None:
@@ -239,7 +244,7 @@ def test_moving_the_rollback_bar_is_not_undoable(client: Client) -> None:
     assert distance_of_e1(client) == 10
 
 
-def test_a_daemon_with_a_viewer_dir_writes_the_files_the_app_reads(tmp_path: Path):
+def test_a_daemon_with_a_viewer_dir_writes_the_files_the_app_reads(tmp_path: Path) -> None:
     """The Swift app opens the viewer from disk.
 
     After every change the daemon rewrites the mesh and the timeline beside it,
@@ -402,7 +407,7 @@ def test_save_as_moves_autosave_to_the_new_file(client: Client, tmp_path: Path) 
     assert Document.load(original).parameters == {}, "the first file is where it was left"
 
 
-def test_an_agent_cannot_swap_the_users_document():
+def test_an_agent_cannot_swap_the_users_document() -> None:
     """Opening and saving are the user's, through the app's menus.
 
     The agent's tools edit the open document and nothing else.
@@ -420,7 +425,7 @@ def test_a_daemon_export_to_a_missing_directory_says_why(client: Client, tmp_pat
 
 
 def test_resolve_plane_turns_a_face_reference_into_an_explicit_plane(client: Client) -> None:
-    top = {
+    top: Payload = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
     }
@@ -431,7 +436,7 @@ def test_resolve_plane_turns_a_face_reference_into_an_explicit_plane(client: Cli
         client.call("resolve_plane", plane={"feature": "nope", "face": top})
 
 
-def test_preview_can_return_a_mesh_for_the_viewer(client: Client):
+def test_preview_can_return_a_mesh_for_the_viewer(client: Client) -> None:
     good = {
         "id": "try",
         "type": "fillet",

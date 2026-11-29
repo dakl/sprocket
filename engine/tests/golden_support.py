@@ -11,7 +11,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from build123d import export_step, export_stl
+from build123d import Compound, export_step, export_stl
+from conftest import Payload
 
 from sprocket_engine import ENGINE_VERSIONS
 from sprocket_engine.replay import replay
@@ -45,7 +46,7 @@ def case_dir(case: str) -> Path:
     return GOLDEN_DIR / case
 
 
-def document(case: str) -> dict:
+def document(case: str) -> Payload:
     return json.loads((case_dir(case) / "document.json").read_text())
 
 
@@ -53,7 +54,7 @@ def checks(case: str) -> dict:
     return json.loads((case_dir(case) / "checks.json").read_text())
 
 
-def engine_identity() -> dict:
+def engine_identity() -> dict[str, str]:
     """What the expected.* bytes are actually a property of.
 
     ENGINE_VERSIONS alone is not enough, and CI measured that on 2026-09-28.
@@ -80,15 +81,17 @@ def write_capture_identity(path: Path) -> None:
     Path(path).write_text(json.dumps(engine_identity(), indent=2, sort_keys=True) + "\n")
 
 
-def build(case: str, cache_dir: Path):
-    return replay(document(case), cache_dir=cache_dir)
+def build(case: str, cache_dir: Path) -> Compound:
+    part = replay(document(case), cache_dir=cache_dir)
+    assert part is not None, f"golden case {case} builds nothing"
+    return part
 
 
-def write_step(part, path: Path) -> None:
+def write_step(part: Compound, path: Path) -> None:
     export_step(part, Path(path))
 
 
-def write_stl(part, path: Path) -> None:
+def write_stl(part: Compound, path: Path) -> None:
     export_stl(
         part,
         Path(path),

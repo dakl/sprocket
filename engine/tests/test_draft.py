@@ -3,20 +3,20 @@
 import math
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX: list[JSONObject] = [
+BOX: Payload = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
-SIDES: JSONObject = {
+SIDES: Payload = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-11, -6, 1, 11, 6, 9]}],
     "expected_count": 4,
 }
-TOP: JSONObject = {
+TOP: Payload = {
     "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
     "expected_count": 1,
 }
@@ -65,6 +65,7 @@ def test_a_neutral_plane_on_the_top_face_keeps_the_top_and_grows_the_base() -> N
             },
         ]
     )
+    assert part is not None
     assert top_size(part) == pytest.approx((20, 10))
     assert pytest.approx(20 + 20 * math.tan(math.radians(5))) == part.bounding_box().size.X
 

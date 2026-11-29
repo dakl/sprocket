@@ -37,7 +37,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, TypedDict, final, override
+from typing import Literal, Protocol, Self, TypedDict, final, override
 
 from build123d import Compound, Edge, Face, Solid
 from OCP.TopoDS import TopoDS_Shape
@@ -2461,7 +2461,7 @@ class Client:
         self._file.close()
         self._socket.close()
 
-    def __enter__(self) -> "Client":
+    def __enter__(self) -> Self:
         """Use the client in a `with` block, which closes it."""
         return self
 

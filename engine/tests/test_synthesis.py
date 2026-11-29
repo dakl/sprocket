@@ -3,13 +3,14 @@
 import math
 
 import pytest
+from conftest import Client, Payload
 
-from sprocket_engine.rpc import Client, RpcError
+from sprocket_engine.rpc import RpcError
 
 RADIUS = 1.0
 
 
-def top_edges(client: Client):
+def top_edges(client: Client) -> Payload:
     return [
         f"e{index}"
         for index, edge in enumerate(client.call("describe_geometry")["edges"])
@@ -34,7 +35,7 @@ def widen(client: Client, half_width):
         [half_width, 15],
         [-half_width, 15],
     ]
-    sketch = {"id": "s1", "type": "sketch", "plane": "XY", "polygon": polygon}
+    sketch: Payload = {"id": "s1", "type": "sketch", "plane": "XY", "polygon": polygon}
     return client.call("apply_edit", edits=[{"op": "update", "id": "s1", "feature": sketch}])
 
 
@@ -52,7 +53,7 @@ def test_picked_edges_become_a_selector_that_selects_exactly_them(client: Client
     assert answer["selector"]["expected_count"] == 4
 
 
-def test_a_fillet_made_from_a_pick_survives_a_change_of_dimension(client: Client):
+def test_a_fillet_made_from_a_pick_survives_a_change_of_dimension(client: Client) -> None:
     """M4's done-when.
 
     A fillet that named its edges by index would round the wrong ones once the
@@ -75,7 +76,7 @@ def test_a_fillet_made_from_a_pick_survives_a_change_of_dimension(client: Client
     assert wider["volume"] == pytest.approx(expected, abs=2.0)
 
 
-def test_a_selector_that_finds_a_different_number_fails_loudly(client: Client):
+def test_a_selector_that_finds_a_different_number_fails_loudly(client: Client) -> None:
     """A pentagon has five top edges.
 
     Rounding five when four were picked is the silent wrong answer expected_count
@@ -87,7 +88,7 @@ def test_a_selector_that_finds_a_different_number_fails_loudly(client: Client):
         edits=[{"op": "insert", "feature": fillet_with(answer["selector"])}],
     )
     pentagon = [[-20, -15], [20, -15], [25, 0], [20, 15], [-20, 15]]
-    sketch = {"id": "s1", "type": "sketch", "plane": "XY", "polygon": pentagon}
+    sketch: Payload = {"id": "s1", "type": "sketch", "plane": "XY", "polygon": pentagon}
     built = client.call("apply_edit", edits=[{"op": "update", "id": "s1", "feature": sketch}])[
         "built"
     ]
@@ -122,7 +123,7 @@ def test_a_set_with_no_rule_is_named_by_position_and_says_so(client: Client) -> 
 
 
 def test_with_no_handles_it_uses_the_selection_the_person_made(client: Client) -> None:
-    handles = top_edges(client)
+    handles: Payload = top_edges(client)
     client.call("set_selection", handles=handles, revision=0)
     assert client.call("resolve_selection")["count"] == 4
 

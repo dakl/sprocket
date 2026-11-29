@@ -29,12 +29,13 @@ def _run(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> int:
     with pytest.raises(SystemExit) as exit_info:
         sprocket_engine.main()
     code = exit_info.value.code
+    assert not isinstance(code, str), code
     return 0 if code is None else code
 
 
 def test_a_graceful_build_failure_exits_nonzero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     """A cache dir that cannot be created still exits 1.
 
     A cache dir that cannot be created makes replay() raise before it reaches any feature, so
@@ -140,7 +141,7 @@ def test_a_malformed_document_is_a_readable_error_not_a_traceback(
 
 def test_a_binary_file_is_a_readable_error_not_a_traceback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     """A binary file given as the document is a readable error.
 
     Picking an .stl or .step instead of the .json is an easy mistake. read_text raises
@@ -158,7 +159,7 @@ def test_a_binary_file_is_a_readable_error_not_a_traceback(
     assert "Traceback" not in stderr
 
 
-def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path):
+def test_serve_reports_a_malformed_document_the_same_way(tmp_path: Path) -> None:
     """`serve` answers a broken request with a readable message.
 
     `serve` swallows every exception into one response line, so a traceback there reached the

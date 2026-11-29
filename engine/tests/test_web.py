@@ -13,20 +13,20 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
 from sprocket_engine.mesh import FORMAT
-from sprocket_engine.model import JSONObject
 from sprocket_engine.rpc import Daemon, Session
 from sprocket_engine.web import WebApp, make_server
 
-SKETCH: JSONObject = {
+SKETCH: Payload = {
     "id": "s1",
     "type": "sketch",
     "plane": "XY",
     "rect": {"width": 40, "height": 30},
 }
-EXTRUDE: JSONObject = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
+EXTRUDE: Payload = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
 
 
 @pytest.fixture
@@ -51,19 +51,19 @@ def server(tmp_path: Path):
 
 
 def get(base: str, route: str) -> bytes:
-    with urllib.request.urlopen(base + route) as response:
+    with urllib.request.urlopen(base + route) as response:  # noqa: S310  # the test server's own http URL
         return response.read()
 
 
 def post(base: str, route: str, body: dict, headers: dict | None = None) -> dict:
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310  # the test server's own http URL
         base + route,
         data=json.dumps(body).encode(),
         method="POST",
         headers=headers or {},
     )
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(request) as response:  # noqa: S310  # the test server's own http URL
             return json.loads(response.read())
     except urllib.error.HTTPError as error:
         return {"status": error.code, **json.loads(error.read())}
@@ -153,7 +153,7 @@ def test_an_edit_through_rpc_changes_the_served_timeline_and_mesh(
     assert mesh_header(base)["counts"]["faces"] == 6
 
 
-def test_a_page_on_another_origin_cannot_edit_the_document(server: tuple[str, Daemon]):
+def test_a_page_on_another_origin_cannot_edit_the_document(server: tuple[str, Daemon]) -> None:
     """Any web page in the user's browser can reach 127.0.0.1.
 
     A simple POST needs no permission from the server, so the server has to check.
@@ -173,7 +173,7 @@ def test_a_page_on_another_origin_cannot_edit_the_document(server: tuple[str, Da
 
 def test_opening_another_document_at_the_same_revision_serves_its_mesh(
     server: tuple[str, Daemon], tmp_path: Path
-):
+) -> None:
     """Both documents are at revision 0.
 
     A mesh cached by revision alone would keep serving the box.
@@ -221,7 +221,8 @@ def test_a_burst_of_connections_waits_in_the_queue_instead_of_being_reset(
     accepts any.
     """
     (tmp_path / "index.html").write_text("<title>viewer</title>")
-    http = make_server(WebApp(None, tmp_path), 0)
+    # Static files only, so no daemon behind the app.
+    http = make_server(WebApp(None, tmp_path), 0)  # pyright: ignore[reportArgumentType]
     clients = []
     try:
         port = http.server_address[1]
@@ -238,9 +239,9 @@ def test_a_burst_of_connections_waits_in_the_queue_instead_of_being_reset(
 
 
 def get_with_headers(base: str, route: str, headers: dict | None = None):
-    request = urllib.request.Request(base + route, headers=headers or {})
+    request = urllib.request.Request(base + route, headers=headers or {})  # noqa: S310  # the test server's own http URL
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(request) as response:  # noqa: S310  # the test server's own http URL
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as error:
         return error.code, dict(error.headers), error.read()

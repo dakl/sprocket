@@ -2,18 +2,19 @@ import math
 from pathlib import Path
 
 import pytest
+from build123d import Compound
+from conftest import Payload
 
-from sprocket_engine.model import JSONObject
 from sprocket_engine.regions import ProfileError
 from sprocket_engine.replay import failed_feature, replay
 
-RECTANGLE: list[JSONObject] = [
+RECTANGLE: Payload = [
     {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [40, 0]},
     {"id": "e2", "kind": "line", "p0": [40, 0], "p1": [40, 20]},
     {"id": "e3", "kind": "line", "p0": [40, 20], "p1": [0, 20]},
     {"id": "e4", "kind": "line", "p0": [0, 20], "p1": [0, 0]},
 ]
-RING_AND_DISC: list[JSONObject] = [
+RING_AND_DISC: Payload = [
     *RECTANGLE,
     {"id": "e5", "kind": "circle", "c": [20, 10], "r": 4},
 ]
@@ -37,8 +38,10 @@ def extrude(profiles, distance=10, **extra):
     }
 
 
-def build(*features, cache_dir=None):
-    return replay({"features": list(features)}, cache_dir=cache_dir)
+def build(*features: Payload, cache_dir: Path | None = None) -> Compound:
+    part = replay({"features": list(features)}, cache_dir=cache_dir)
+    assert part is not None
+    return part
 
 
 def test_extruding_a_whole_entity_sketch_gives_the_union_of_what_was_drawn() -> None:
@@ -46,6 +49,7 @@ def test_extruding_a_whole_entity_sketch_gives_the_union_of_what_was_drawn() -> 
         sketch(RING_AND_DISC),
         {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
     )
+    assert part is not None
     assert part.volume == pytest.approx(800 * 10)
 
 
@@ -72,13 +76,14 @@ def test_a_region_on_another_plane_lands_on_that_plane() -> None:
         sketch(RECTANGLE, plane="XZ"),
         extrude([{"sketch": "f1", "bounded_by": ["e1", "e2", "e3", "e4"]}]),
     )
+    assert part is not None
     box = part.bounding_box()
     assert pytest.approx((0, 40), abs=1e-6) == (box.min.X, box.max.X)
     assert pytest.approx((0, 20), abs=1e-6) == (box.min.Z, box.max.Z)
     assert pytest.approx((-10, 0), abs=1e-6) == (box.min.Y, box.max.Y)
 
 
-def test_a_profile_still_resolves_after_a_dimension_changes():
+def test_a_profile_still_resolves_after_a_dimension_changes() -> None:
     """A profile follows its entities when they move.
 
     The reason profiles name entities and not positions: move the circle and the same reference
@@ -112,7 +117,7 @@ def test_two_regions_with_one_bounded_by_are_told_apart_by_inside() -> None:
     )
 
 
-def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids():
+def test_a_sketch_of_one_shape_takes_a_profile_with_no_boundary_ids() -> None:
     rect = {
         "id": "f1",
         "type": "sketch",
@@ -154,7 +159,9 @@ def test_an_entity_sketch_survives_the_brep_cache(tmp_path: Path) -> None:
         extrude([{"sketch": "f1", "bounded_by": ["e5"]}]),
     )
     first = build(*document, cache_dir=tmp_path)
+    assert first is not None
     second = build(*document, cache_dir=tmp_path)
+    assert second is not None
     assert second.volume == pytest.approx(first.volume)
 
 
@@ -202,6 +209,7 @@ def test_constraints_that_name_real_things_are_accepted_and_change_nothing() -> 
         sketch(RING_AND_DISC, constraints),
         {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
     )
+    assert with_constraints is not None
     assert with_constraints.volume == pytest.approx(800 * 10)
 
 
@@ -217,6 +225,7 @@ def test_point_on_and_the_origin_are_valid_references() -> None:
         sketch(RING_AND_DISC, constraints),
         {"id": "f2", "type": "extrude", "profile": "f1", "distance": 10},
     )
+    assert part is not None
     assert part.volume == pytest.approx(800 * 10)
 
 

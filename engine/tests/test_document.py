@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import (
     REFERENCE_FIELDS,
@@ -16,16 +17,15 @@ from sprocket_engine.document import (
     StaleRevisionError,
     resolve_parameters,
 )
-from sprocket_engine.model import JSONObject
 from sprocket_engine.ops import REGISTRY
 
-SKETCH: JSONObject = {
+SKETCH: Payload = {
     "id": "s1",
     "type": "sketch",
     "plane": "XY",
     "rect": {"width": 40, "height": 30},
 }
-EXTRUDE: JSONObject = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
+EXTRUDE: Payload = {"id": "e1", "type": "extrude", "profile": "s1", "distance": 10}
 
 
 def build() -> Document:
@@ -42,10 +42,11 @@ def test_reference_fields_covers_every_schema_that_names_a_feature() -> None:
     field is missing from REFERENCE_FIELDS passes every other test here and
     then lets a delete orphan the feature that depended on it.
     """
+    schemas: list[Payload] = [op.schema for op in REGISTRY.values()]
     naming = {
         field
-        for op in REGISTRY.values()
-        for field, spec in op.schema.get("properties", {}).items()
+        for schema in schemas
+        for field, spec in schema.get("properties", {}).items()
         if isinstance(spec, dict) and str(spec.get("description", "")).startswith("id of")
     }
     assert naming <= set(REFERENCE_FIELDS), (
@@ -54,7 +55,7 @@ def test_reference_fields_covers_every_schema_that_names_a_feature() -> None:
 
 
 def test_a_sketch_whose_region_an_extrude_picked_cannot_be_deleted() -> None:
-    document = Document()
+    document: Payload = Document()
     document.apply_edits([{"op": "insert", "feature": SKETCH}], None, "test")
     picked = {
         "id": "e1",
@@ -77,7 +78,7 @@ def test_a_stale_base_revision_is_refused_with_both_numbers() -> None:
 
 def test_a_batch_that_fails_partway_applies_none_of_it() -> None:
     document = build()
-    circle = {"id": "s2", "type": "sketch", "plane": "XY", "circle": {"radius": 5}}
+    circle: Payload = {"id": "s2", "type": "sketch", "plane": "XY", "circle": {"radius": 5}}
     with pytest.raises(DocumentError):
         document.apply_edits(
             [
@@ -110,7 +111,7 @@ def test_deleting_a_feature_something_still_uses_names_the_dependant() -> None:
         document.apply_edits([{"op": "delete", "id": "s1"}], None, "test")
 
 
-def test_a_parameter_that_breaks_a_feature_is_rejected_before_it_lands():
+def test_a_parameter_that_breaks_a_feature_is_rejected_before_it_lands() -> None:
     """A width of zero fails the sketch schema.
 
     Catching it at set_parameter beats a rebuild that fails with no obvious cause.
@@ -140,7 +141,8 @@ def test_an_expression_reads_another_parameter() -> None:
 
 
 def test_for_replay_substitutes_parameters_into_the_features() -> None:
-    document = Document(parameters={"width": 40})
+    document: Payload = Document(parameters={"width": 40})
+    assert document is not None
     document.apply_edits(
         [
             {

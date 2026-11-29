@@ -1,12 +1,16 @@
 import math
+from typing import TYPE_CHECKING
 
 import pytest
 
-from sprocket_engine.replay import replay
+from sprocket_engine.replay import ReplayError, replay
+
+if TYPE_CHECKING:
+    from conftest import Payload
 
 
 def test_polygon_on_principal_plane() -> None:
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -20,11 +24,12 @@ def test_polygon_on_principal_plane() -> None:
         ],
     }
     part = replay(document)
+    assert part is not None
     assert part.volume == pytest.approx(10 * 10 * 5, rel=1e-6)
 
 
 def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin() -> None:
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -42,6 +47,7 @@ def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin() -> Non
         ],
     }
     part = replay(document)
+    assert part is not None
     assert part.volume == pytest.approx(10 * 10 * 5, rel=1e-6)
     bbox = part.bounding_box()
     assert pytest.approx(20, abs=1e-6) == bbox.min.Z
@@ -54,13 +60,13 @@ def test_polygon_on_arbitrary_plane_places_geometry_at_the_given_origin() -> Non
         ("clockwise", [[0, 10], [10, 10], [10, 0], [0, 0]]),
     ],
 )
-def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon):
+def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon) -> None:
     """Both windings extrude along the plane normal.
 
     The sketcher emits whichever winding the user drew, and the viewer measures its drag against
     the plane normal, so both must extrude up.
     """
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -68,12 +74,14 @@ def test_positive_distance_extrudes_along_the_plane_normal(winding, polygon):
             {"id": "f2", "type": "extrude", "profile": "f1", "distance": 5},
         ],
     }
-    bbox = replay(document).bounding_box()
+    part = replay(document)
+    assert part is not None
+    bbox = part.bounding_box()
     assert pytest.approx((0, 5), abs=1e-6) == (bbox.min.Z, bbox.max.Z), winding
 
 
 def test_rect_still_works_alongside_polygon_support() -> None:
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -87,11 +95,12 @@ def test_rect_still_works_alongside_polygon_support() -> None:
         ],
     }
     part = replay(document)
+    assert part is not None
     assert part.volume == pytest.approx(40 * 20 * 10, rel=1e-6)
 
 
 def test_circle_extrudes_to_a_cylinder() -> None:
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -100,12 +109,13 @@ def test_circle_extrudes_to_a_cylinder() -> None:
         ],
     }
     part = replay(document)
+    assert part is not None
     assert part.volume == pytest.approx(math.pi * 10**2 * 5, rel=1e-4)
 
 
-def test_circle_center_offsets_the_profile():
+def test_circle_center_offsets_the_profile() -> None:
     """A dropped `center` still gives the right volume, so this asserts the position instead."""
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -118,7 +128,9 @@ def test_circle_center_offsets_the_profile():
             {"id": "f2", "type": "extrude", "profile": "f1", "distance": 5},
         ],
     }
-    bbox = replay(document).bounding_box()
+    part = replay(document)
+    assert part is not None
+    bbox = part.bounding_box()
     assert pytest.approx((-5, 15), abs=1e-6) == (bbox.min.X, bbox.max.X)
 
 
@@ -128,7 +140,7 @@ def test_circle_on_an_arbitrary_plane_follows_that_plane_normal() -> None:
     The face-pick path hands extrude_face a plane taken off a B-rep face, so a circle has to
     land on an arbitrary plane, not only a principal one.
     """
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -141,7 +153,9 @@ def test_circle_on_an_arbitrary_plane_follows_that_plane_normal() -> None:
             {"id": "f2", "type": "extrude", "profile": "f1", "distance": 5},
         ],
     }
-    bbox = replay(document).bounding_box()
+    part = replay(document)
+    assert part is not None
+    bbox = part.bounding_box()
     assert pytest.approx((0, 5), abs=1e-6) == (bbox.min.X, bbox.max.X)
 
 
@@ -157,10 +171,10 @@ def test_circle_on_an_arbitrary_plane_follows_that_plane_normal() -> None:
     ],
 )
 def test_sketch_needs_exactly_one_valid_shape(sketch) -> None:
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [{"id": "f1", "type": "sketch", "plane": "XY", **sketch}],
     }
-    with pytest.raises(Exception):
+    with pytest.raises(ReplayError):
         replay(document)

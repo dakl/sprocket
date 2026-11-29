@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import Payload
 
-from sprocket_engine.model import JSONObject
 from sprocket_engine.render import (
     BACKGROUND,
     RenderError,
@@ -21,7 +21,7 @@ from sprocket_engine.render import (
 )
 from sprocket_engine.replay import replay
 
-BOX: JSONObject = {
+BOX: Payload = {
     "features": [
         {
             "id": "s1",
@@ -140,7 +140,7 @@ def test_a_render_reports_what_it_drew(box, tmp_path: Path) -> None:
     assert read_png(tmp_path / "iso.png").shape == (160, 200, 3)
 
 
-def test_opposite_cameras_do_not_render_the_same_image(box, tmp_path: Path):
+def test_opposite_cameras_do_not_render_the_same_image(box, tmp_path: Path) -> None:
     """Two camera directions give different pictures.
 
     A camera direction that is ignored, or applied with the wrong sign, still produces a

@@ -9,32 +9,18 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import BOX_DOCUMENT, running
+from conftest import BOX_DOCUMENT, Client, Listener, Payload, document_file, running
 
-from sprocket_engine.model import JSONObject
-from sprocket_engine.rpc import Client, Daemon, FileWatcher
+from sprocket_engine.rpc import Daemon, FileWatcher
 
-TALLER: JSONObject = {
+TALLER: Payload = {
     "op": "update",
     "feature": {"id": "e1", "type": "extrude", "profile": "s1", "distance": 12},
 }
 
 
-@pytest.fixture
-def listener(daemon: Daemon):
-    seen = []
-    with Client(
-        daemon.socket_path,
-        on_notification=lambda method, params: seen.append((method, params)),
-    ) as connected:
-        connected.call("ping")
-        connected.seen = seen
-        yield connected
-
-
-def heard(listener: Client, method):
-    listener.call("ping")
-    return [params for name, params in listener.seen if name == method]
+def heard(listener: Listener, method: str) -> list[Payload]:
+    return listener.heard(method)
 
 
 def write_atomically(path, document) -> None:
@@ -45,11 +31,11 @@ def write_atomically(path, document) -> None:
 
 
 def on_disk(daemon: Daemon):
-    return json.loads(daemon.session.document.path.read_text())
+    return json.loads(document_file(daemon).read_text())
 
 
 @pytest.mark.usefixtures("daemon")
-def test_document_changed_says_who_made_the_change(client: Client, listener: Client) -> None:
+def test_document_changed_says_who_made_the_change(client: Client, listener: Listener) -> None:
     client.call("apply_edit", edits=[TALLER], author="agent:test")
     (change,) = heard(listener, "document_changed")
     assert change["author"] == "agent:test"
@@ -57,7 +43,7 @@ def test_document_changed_says_who_made_the_change(client: Client, listener: Cli
 
 
 @pytest.mark.usefixtures("daemon")
-def test_a_view_change_has_no_author(client: Client, listener: Client) -> None:
+def test_a_view_change_has_no_author(client: Client, listener: Listener) -> None:
     client.call("set_visibility", id="e1", visible=False)
     assert heard(listener, "document_changed")[-1]["author"] is None
 
@@ -69,14 +55,14 @@ def test_the_engines_own_save_is_not_a_change_on_disk(daemon: Daemon, client: Cl
 
 
 def test_a_file_replaced_on_disk_is_reloaded_as_an_undoable_step(
-    daemon: Daemon, client: Client, listener: Client
+    daemon: Daemon, client: Client, listener: Listener
 ) -> None:
     revision = client.call("get_document")["revision"]
     replacement = {
         **BOX_DOCUMENT,
         "features": [BOX_DOCUMENT["features"][0], TALLER["feature"]],
     }
-    write_atomically(daemon.session.document.path, replacement)
+    write_atomically(document_file(daemon), replacement)
 
     assert daemon.check_file() == "reloaded"
     document = client.call("get_document")
@@ -95,7 +81,8 @@ def test_a_file_replaced_on_disk_is_reloaded_as_an_undoable_step(
 
 
 def test_a_half_written_file_is_left_alone_until_it_reads(daemon: Daemon, client: Client) -> None:
-    path = daemon.session.document.path
+    path = document_file(daemon)
+    assert path is not None
     path.write_text('{"features": [')
     assert daemon.check_file() == "unreadable"
     assert client.call("get_document")["features"][1]["distance"] == 10
@@ -111,7 +98,7 @@ def test_a_half_written_file_is_left_alone_until_it_reads(daemon: Daemon, client
 
 
 def test_unsaved_edits_and_a_changed_file_are_a_conflict_not_a_reload(
-    daemon: Daemon, client: Client, listener: Client
+    daemon: Daemon, client: Client, listener: Listener
 ) -> None:
     daemon.autosave = False
     client.call("apply_edit", edits=[TALLER], author="viewer")
@@ -122,7 +109,7 @@ def test_unsaved_edits_and_a_changed_file_are_a_conflict_not_a_reload(
             {**TALLER["feature"], "distance": 20},
         ],
     }
-    write_atomically(daemon.session.document.path, theirs)
+    write_atomically(document_file(daemon), theirs)
 
     assert daemon.check_file() == "conflict"
     assert (
@@ -150,7 +137,7 @@ def test_keeping_the_file_in_a_conflict_still_lets_undo_bring_the_edit_back(
             {**TALLER["feature"], "distance": 20},
         ],
     }
-    write_atomically(daemon.session.document.path, theirs)
+    write_atomically(document_file(daemon), theirs)
     daemon.check_file()
 
     client.call("resolve_conflict", keep="file")
@@ -160,7 +147,7 @@ def test_keeping_the_file_in_a_conflict_still_lets_undo_bring_the_edit_back(
 
 
 def test_an_edit_that_lands_before_the_watcher_looks_does_not_overwrite_the_file(
-    daemon: Daemon, client: Client, listener: Client
+    daemon: Daemon, client: Client, listener: Listener
 ) -> None:
     """The case that lost a regenerated file: the app saved its next edit over it."""
     theirs = {
@@ -170,7 +157,7 @@ def test_an_edit_that_lands_before_the_watcher_looks_does_not_overwrite_the_file
             {**TALLER["feature"], "distance": 20},
         ],
     }
-    write_atomically(daemon.session.document.path, theirs)
+    write_atomically(document_file(daemon), theirs)
     client.call("set_rollback", index=1)
     assert on_disk(daemon) == theirs
     assert heard(listener, "document_conflict")
@@ -188,7 +175,7 @@ def test_the_selection_survives_a_reload_when_its_face_is_still_there(
         revision=client.call("get_document")["revision"],
     )
     write_atomically(
-        daemon.session.document.path,
+        document_file(daemon),
         {**BOX_DOCUMENT, "features": [BOX_DOCUMENT["features"][0], TALLER["feature"]]},
     )
     daemon.check_file()
@@ -198,7 +185,7 @@ def test_the_selection_survives_a_reload_when_its_face_is_still_there(
     assert selection["descriptions"][0]["centre"] == bottom["centre"]
 
 
-def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path: Path):
+def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path: Path) -> None:
     with (
         running(BOX_DOCUMENT, tmp_path) as daemon,
         Client(daemon.socket_path) as client,
@@ -206,7 +193,7 @@ def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path: Path):
         daemon.start_watching(interval=0.05)
         revision = client.call("get_document")["revision"]
         write_atomically(
-            daemon.session.document.path,
+            document_file(daemon),
             {
                 **BOX_DOCUMENT,
                 "features": [BOX_DOCUMENT["features"][0], TALLER["feature"]],
@@ -224,7 +211,7 @@ def test_the_watcher_reloads_a_rewritten_file_within_a_second(tmp_path: Path):
 
 # --- a referenced file changing on disk -------------------------------------------
 
-BOARD: JSONObject = {
+BOARD: Payload = {
     "features": [
         {
             "id": "s",
@@ -279,7 +266,7 @@ def test_a_referenced_file_rewritten_on_disk_rebuilds_the_document_that_uses_it(
         daemon.start_watching(interval=0.05)
         assert board_height(client) == pytest.approx(2)
         revision = client.call("get_document")["revision"]
-        saved = daemon.session.document.path.read_bytes()
+        saved = document_file(daemon).read_bytes()
         write_atomically(board, taller_board(5))
         deadline = time.monotonic() + 2
         while board_height(client) != pytest.approx(5) and time.monotonic() < deadline:
@@ -287,7 +274,7 @@ def test_a_referenced_file_rewritten_on_disk_rebuilds_the_document_that_uses_it(
         assert board_height(client) == pytest.approx(5)
         # The case's own file and revision are untouched: nothing in it changed.
         assert client.call("get_document")["revision"] == revision
-        assert daemon.session.document.path.read_bytes() == saved
+        assert document_file(daemon).read_bytes() == saved
         change = [params for method, params in seen if method == "document_changed"][-1]
         assert change["refresh"] is True
         assert change["changes"] == [

@@ -7,9 +7,9 @@ cylinder cut, and a rotated copy.
 import math
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 
@@ -19,6 +19,7 @@ def build(features):
 
 def volume(features):
     part, _ = build(features)
+    assert part is not None
     return part.volume
 
 
@@ -59,6 +60,7 @@ def test_a_box_stands_on_an_offset_plane_and_at_moves_it_along_the_plane() -> No
             }
         ]
     )
+    assert part is not None
     box = part.bounding_box()
     # XZ: u is X, v is Z, and the normal is -Y, so the box rises toward -Y from y = -3.
     assert pytest.approx((0, 10)) == (box.min.X, box.max.X)
@@ -78,6 +80,7 @@ def test_a_sphere_is_centred_on_the_plane() -> None:
             }
         ]
     )
+    assert part is not None
     centre = part.center()
     assert pytest.approx((0, 0, 10)) == (centre.X, centre.Y, centre.Z)
 
@@ -124,7 +127,7 @@ def test_intersect_keeps_the_common_part() -> None:
     assert volume(features) == pytest.approx(500)
 
 
-BAR: JSONObject = {
+BAR: Payload = {
     "id": "bar",
     "type": "primitive",
     "shape": "box",
@@ -136,12 +139,14 @@ BAR: JSONObject = {
 
 def test_move_with_base_moves_the_body_itself() -> None:
     part, ctx = build([BAR, {"id": "m", "type": "move", "base": "bar", "translate": [0, 0, 7]}])
+    assert part is not None
     assert len(ctx.bodies) == 1
     assert pytest.approx(7) == part.bounding_box().min.Z
 
 
 def test_move_with_tool_leaves_the_original_and_makes_a_new_body() -> None:
     part, ctx = build([BAR, {"id": "m", "type": "move", "tool": "bar", "translate": [0, 30, 0]}])
+    assert part is not None
     assert [body.id for body in ctx.bodies] == ["bar", "m"]
     assert part.volume == pytest.approx(2000)
 
@@ -164,6 +169,7 @@ def test_move_rotates_about_an_axis_feature() -> None:
             },
         ]
     )
+    assert part is not None
     box = part.bounding_box()
     # Half a turn about x = 10 sends x -10..10 to 10..30.
     assert pytest.approx((10, 30)) == (box.min.X, box.max.X)

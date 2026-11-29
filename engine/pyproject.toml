@@ -87,6 +87,14 @@ ignore = [
     # A test imports what it tests where it needs it, often to keep an
     # optional extra (the solver, mcp) out of the tests that do not use it.
     "PLC0415",
+    # Annotations on test helpers: tests are type-checked at "standard", which
+    # does not ask for them (see the tests environment under basedpyright).
+    # Daniel's call, 2026-11-29.
+    "ANN001",
+    "ANN002",
+    "ANN003",
+    "ANN201",
+    "ANN202",
 ]
 
 # "all" turns every rule on, reportAny and reportExplicitAny among them, so a
@@ -103,3 +111,32 @@ venv = ".venv"
 # rules stay on and still catch the accidental same-line case. Daniel's
 # call, 2026-10-23.
 reportImplicitStringConcatenation = false
+
+# Tests read daemon replies as dynamic JSON (result["bodies"][0]["id"]), and
+# narrowing each step under "all" came to about 3,500 casts that test nothing.
+# So tests/ is checked like "standard" for the rules below: a real type error
+# still fails, an Any from a reply does not. src/ and tools/ stay at "all".
+# basedpyright takes no typeCheckingMode here, so each rule the tests trip
+# is set to its "standard" value. Daniel's call, 2026-11-29.
+[[tool.basedpyright.executionEnvironments]]
+root = "tests"
+# pytest puts tests/ on the path (conftest, golden_support); src/ is what the
+# default environment adds and this one would otherwise lose.
+extraPaths = ["tests", "src"]
+reportAny = "none"
+reportExplicitAny = "none"
+reportMissingParameterType = "none"
+reportMissingTypeArgument = "none"
+reportPrivateUsage = "none"
+reportUnknownArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnusedCallResult = "none"
+
+# tools/golden_update.py imports tests/golden_support.py, as its sys.path line
+# does at run time. No rule changes: tools/ stays at "all".
+[[tool.basedpyright.executionEnvironments]]
+root = "tools"
+extraPaths = ["tests", "src"]

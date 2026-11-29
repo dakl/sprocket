@@ -5,17 +5,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from build123d import Box, Location, export_step, import_step
-from conftest import running
+from build123d import Box, Face, Location, export_step, import_step
+from conftest import Client, Payload, running
 
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import write_step
 from sprocket_engine.mesh import export_mesh, tessellate
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay, with_settings
-from sprocket_engine.rpc import Client
 
-BOARD: JSONObject = {
+BOARD: Payload = {
     "features": [
         {
             "id": "s",
@@ -26,7 +24,7 @@ BOARD: JSONObject = {
         {"id": "b", "type": "extrude", "profile": "s", "distance": 2},
     ]
 }
-TRAY: list[JSONObject] = [
+TRAY: Payload = [
     {
         "id": "ts",
         "type": "sketch",
@@ -54,6 +52,7 @@ def test_a_referenced_document_is_a_reference_body_left_out_of_the_part(tmp_path
     _, part, ctx = build(
         tmp_path, [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
     )
+    assert part is not None
     assert [(body.id, body.reference) for body in ctx.bodies] == [
         ("ref", True),
         ("tray", False),
@@ -69,8 +68,9 @@ def test_the_mesh_puts_reference_bodies_after_the_part_and_step_leaves_them_out(
     _, part, ctx = build(
         tmp_path, [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY]
     )
+    assert part is not None
     bodies = with_settings(ctx.bodies, {})
-    header = export_mesh(part, tmp_path / "part.mesh", None, bodies)
+    header: Payload = export_mesh(part, tmp_path / "part.mesh", None, bodies)
     assert [(body["id"], body["reference"]) for body in header["bodies"]] == [
         ("tray", False),
         ("ref", True),
@@ -80,7 +80,7 @@ def test_the_mesh_puts_reference_bodies_after_the_part_and_step_leaves_them_out(
     assert import_step(tmp_path / "part.step").volume == pytest.approx(1600)
 
 
-REFERENCED_TRAY: list[JSONObject] = [
+REFERENCED_TRAY: Payload = [
     {"id": "ref", "type": "reference", "file": "board.sprocket"},
     *TRAY,
 ]
@@ -96,15 +96,17 @@ def test_a_reference_is_a_ghost_by_default_and_any_body_can_be_set_either_way(
     _ = write(tmp_path, "board.sprocket", BOARD)
     document, part, ctx = build(tmp_path, REFERENCED_TRAY)
     mesh_path = tmp_path / "part.mesh"
-    settings = with_settings(ctx.bodies, document.bodies)
-    header = export_mesh(part, mesh_path, None, settings)
+    bodies: Payload = document.bodies
+    settings = with_settings(ctx.bodies, bodies)
+    header: Payload = export_mesh(part, mesh_path, None, settings)
     # The default writes no key, so an older document's mesh keeps its bytes.
     assert ghosts(header) == [("tray", None), ("ref", None)]
 
     _ = document.set_visibility("ref", ghost=False)
     _ = document.set_visibility("tray", ghost=True)
     assert document.bodies == {"ref": {"ghost": False}, "tray": {"ghost": True}}
-    settings = with_settings(ctx.bodies, document.bodies)
+    bodies = document.bodies
+    settings = with_settings(ctx.bodies, bodies)
     header = export_mesh(part, mesh_path, None, settings)
     assert ghosts(header) == [("tray", True), ("ref", False)]
 
@@ -132,7 +134,7 @@ def test_ghosting_a_body_is_undoable_view_state(tmp_path: Path) -> None:
         _ = client.call("undo")
         assert ghosts(client.call("get_bodies"))[0] == ("ref", True)
         assert len(daemon.session.document.log) == log_length
-        edit = {"op": "set_body", "id": "tray", "ghost": True}
+        edit: Payload = {"op": "set_body", "id": "tray", "ghost": True}
         with pytest.raises(Exception, match="use set_visibility"):
             _ = client.call("apply_edit", edits=[edit], author="test")
 
@@ -166,6 +168,7 @@ def test_cutting_with_a_reference_keeps_it_on_screen(tmp_path: Path) -> None:
         tmp_path,
         [{"id": "ref", "type": "reference", "file": "board.sprocket"}, *TRAY, cut],
     )
+    assert part is not None
     assert [body.id for body in ctx.bodies] == ["ref", "tray"]
     assert part.volume == pytest.approx(
         1600 - 10 * 10 * 1
@@ -213,9 +216,7 @@ def test_check_clearance_reports_distance_and_overlap(tmp_path: Path) -> None:
     assert pair["overlap_volume"] == pytest.approx(100)
 
 
-def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside(
-    tmp_path: Path,
-):
+def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside() -> None:
     """The Orange Pi case wraps the board without touching it.
 
     examples/orangepi-case.sprocket: the board is a reference body, the base and the lid are the
@@ -239,6 +240,7 @@ def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside(
 
     document = Document.load(Path(__file__).parents[2] / "examples" / "orangepi-case.sprocket")
     part, ctx = replay(document.for_replay(), return_context=True)
+    assert part is not None
     assert [(body.id, body.reference) for body in ctx.bodies] == [
         ("board", True),
         ("block", False),
@@ -252,9 +254,11 @@ def test_the_orange_pi_case_example_wraps_the_board_without_touching_it_inside(
         assert volume(case.intersect(board)) == pytest.approx(0, abs=1e-6)
     assert base.distance_to(Pos(0, 0, 0.05) * board) == pytest.approx(0.05, abs=1e-6)
     assert volume(base.intersect(lid)) == pytest.approx(0, abs=1e-6)
-    (lip,) = base.intersect(
+    above = base.intersect(
         Pos(32.5, 16, 7.001) * Box(200, 200, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    ).solids()
+    )
+    assert above is not None
+    (lip,) = above.solids()
     assert lip.distance_to(lid) == pytest.approx(document.parameters["lip_fit"], abs=1e-6)
     box = base.bounding_box()
     assert pytest.approx((-3, -3, 68, 35)) == (
@@ -277,9 +281,11 @@ def test_the_orange_pi_green_face_entry_selects_exactly_the_picked_face() -> Non
 
     document = Document.load(Path(__file__).parents[2] / "examples" / "orangepi-zero-3w.sprocket")
     shape, ctx = replay(document.for_replay(), return_context=True)
-    entry = document.appearances[-1]
+    assert shape is not None
+    entry: Payload = document.appearances[-1]
     assert entry["color"] == "#2f9e44"
     (face,) = resolve_selector(shape, entry["select"], ctx)
+    assert isinstance(face, Face)
     assert tuple(face.center()) == pytest.approx((23.61, 0.15, 2.45), abs=0.01)
     assert tuple(face.normal_at()) == pytest.approx((0, -1, 0))
     assert face.area == pytest.approx(5.6)

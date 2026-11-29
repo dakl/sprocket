@@ -17,9 +17,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import Payload
 
 from sprocket_engine.mesh import export_mesh
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 # The fixture builds its own document rather than reading examples/box.sprocket.
@@ -27,7 +27,7 @@ from sprocket_engine.replay import replay
 # pinned counts below then fail for a reason that has nothing to do with the
 # code. It happened: the counts were first written from an edited copy, so CI
 # read the committed file and failed while every local run passed.
-BOX_DOCUMENT: JSONObject = {
+BOX_DOCUMENT: Payload = {
     "schema_version": 1,
     "units": {"length": "mm"},
     "features": [
@@ -84,7 +84,7 @@ def test_counts_in_the_header_match_what_the_buffers_hold(box_mesh) -> None:
     assert len(buffers["segments_per_edge"]) == counts["edges"]
 
 
-def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh):
+def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh) -> None:
     """The face triangle ranges tile the index buffer exactly.
 
     Face identity is a triangle range, so the ranges have to tile the index buffer exactly: no
@@ -113,7 +113,7 @@ def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh):
     assert previous_max == header["counts"]["vertices"] - 1
 
 
-def test_edges_are_ready_to_draw_as_line_segments(box_mesh):
+def test_edges_are_ready_to_draw_as_line_segments(box_mesh) -> None:
     """The edge buffer is point pairs, and `segments_per_edge` names them.
 
     The viewer draws edges with LineSegments, which consumes the buffer as consecutive point
@@ -127,7 +127,7 @@ def test_edges_are_ready_to_draw_as_line_segments(box_mesh):
     assert len(buffers["edges"]) % 6 == 0
 
 
-def test_box_topology_is_pinned(box_mesh):
+def test_box_topology_is_pinned(box_mesh) -> None:
     """A guard on OCCT, not on this code.
 
     Tessellation output is stable within an OCP version and reorders across upgrades
@@ -145,7 +145,7 @@ def test_box_topology_is_pinned(box_mesh):
     }
 
 
-def test_normals_come_from_the_brep_rather_than_the_triangles(box_mesh):
+def test_normals_come_from_the_brep_rather_than_the_triangles(box_mesh) -> None:
     """The normals are OCCT's own surface normals.
 
     The STL path had to call computeVertexNormals(), which averages triangle normals and so
@@ -255,7 +255,7 @@ def test_a_pole_or_apex_does_not_shift_the_edge_runs(tmp_path: Path, name) -> No
     """
     from build123d import Solid
 
-    shape = Solid.make_sphere(10) if name == "sphere" else Solid.make_cone(5, 0, 10)
+    shape: Payload = Solid.make_sphere(10) if name == "sphere" else Solid.make_cone(5, 0, 10)
     path = tmp_path / "part.mesh"
     export_mesh(shape, path)
     _header, buffers = read_mesh(path)

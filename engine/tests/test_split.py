@@ -1,12 +1,12 @@
 """The split op. Keeping both sides is the golden case split_box_both."""
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-BOX: list[JSONObject] = [
+BOX: Payload = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
@@ -32,6 +32,7 @@ def test_keep_one_side_of_the_plane(keep, volume, bottom, top) -> None:
             },
         ]
     )
+    assert part is not None
     assert part.volume == pytest.approx(volume)
     box = part.bounding_box()
     assert pytest.approx((bottom, top)) == (box.min.Z, box.max.Z)
@@ -50,6 +51,7 @@ def test_both_halves_have_their_own_cut_face() -> None:
             },
         ]
     )
+    assert part is not None
     first, second = part.solids()
     assert len(first.faces()) == len(second.faces()) == 6
     assert not any(a.is_same(b) for a in first.faces() for b in second.faces())

@@ -1,12 +1,12 @@
 """The mirror op: a solid reflected about a plane and combined."""
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
-PLATE: list[JSONObject] = [
+PLATE: Payload = [
     {
         "id": "ps",
         "type": "sketch",
@@ -15,7 +15,7 @@ PLATE: list[JSONObject] = [
     },
     {"id": "plate", "type": "extrude", "profile": "ps", "distance": 3},
 ]
-PEG: list[JSONObject] = [
+PEG: Payload = [
     {
         "id": "gs",
         "type": "sketch",
@@ -93,6 +93,7 @@ def test_cut_removes_the_original_and_the_mirror_from_the_base() -> None:
             },
         ]
     )
+    assert part is not None
     assert part.volume == pytest.approx(40 * 10 * 3 - 2 * 3.141592653589793 * 3, rel=1e-6)
     assert [body.id for body in ctx.bodies] == ["wide"]
 

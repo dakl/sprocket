@@ -12,9 +12,10 @@ import threading
 from pathlib import Path
 
 import pytest
+from conftest import Client, Payload
 
 from sprocket_engine import rpc
-from sprocket_engine.rpc import Client, Daemon, RpcError
+from sprocket_engine.rpc import Daemon, RpcError
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg=="
@@ -65,7 +66,7 @@ def fake_viewer(socket_path: str, answer, ready: threading.Event, stop: threadin
 @pytest.fixture
 def viewer(daemon: Daemon):
     """Starts a fake viewer; the test sets `viewer.answer` before calling."""
-    holder = type("Viewer", (), {})()
+    holder: Payload = type("Viewer", (), {})()
     holder.answer = lambda _method, params: {"result": {"heard": params}}
     ready, stop = threading.Event(), threading.Event()
     thread = threading.Thread(
@@ -121,12 +122,14 @@ def test_a_waiting_call_does_not_hold_up_other_clients(
     daemon: Daemon, client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(rpc, "POINTER_TIMEOUT_S", 1.5)
-    errors = []
-    waiting = threading.Thread(
-        target=lambda: errors.append(
-            pytest.raises(RpcError, client.call, "agent_pointer", action="move", x=1, y=1)
-        )
-    )
+    errors: list[RpcError] = []
+
+    def wait_for_the_pointer() -> None:
+        with pytest.raises(RpcError) as caught:
+            client.call("agent_pointer", action="move", x=1, y=1)
+        errors.append(caught.value)
+
+    waiting = threading.Thread(target=wait_for_the_pointer)
     waiting.start()
     with Client(daemon.socket_path) as other:
         assert other.call("ping")["ok"]

@@ -1,8 +1,9 @@
 """The measure method over the daemon, on the 40 x 30 x 10 conftest box."""
 
 import pytest
+from conftest import Client
 
-from sprocket_engine.rpc import Client, RpcError
+from sprocket_engine.rpc import RpcError
 
 
 def handles(client: Client):

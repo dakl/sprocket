@@ -4,13 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 from sprocket_engine.viewer_files import features_summary
 
-BOX: list[JSONObject] = [
+BOX: Payload = [
     {"id": "s", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 20}},
     {"id": "b", "type": "extrude", "profile": "s", "distance": "=height"},
 ]
@@ -52,6 +52,7 @@ def test_a_sketch_on_the_top_face_follows_the_face_when_the_box_grows() -> None:
     features = pad_on({"feature": "b", "face": face("Z", "max")}, base="b", mode="join")
     for height in (10, 14):
         part = build(features, height)
+        assert part is not None
         assert pytest.approx(height + 5) == part.bounding_box().max.Z
         assert part.volume == pytest.approx(400 * height + 80)
 
@@ -92,7 +93,9 @@ def test_the_viewer_gets_an_explicit_plane_for_a_face_sketch(tmp_path: Path) -> 
     )
     document = Document.load(path)
     _, ctx = replay(document.for_replay(), return_context=True)
-    entry = next(item for item in features_summary(document, None, ctx) if item["id"] == "p")
+    entry: Payload = next(
+        item for item in features_summary(document, None, ctx) if item["id"] == "p"
+    )
     assert entry["plane"] == {
         "origin": [0, 0, 10],
         "normal": [0, 0, 1],
@@ -110,14 +113,12 @@ def test_the_face_owner_cannot_be_deleted_while_a_sketch_sits_on_it() -> None:
         document.apply_edits([{"op": "delete", "id": "b"}], None, "test")
 
 
-def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path: Path):
+def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path: Path) -> None:
     """The viewer's flow: pick a face, ask the daemon for a plane reference, sketch on it.
 
     A taller box carries the sketch up with its top face.
     """
-    from conftest import running
-
-    from sprocket_engine.rpc import Client
+    from conftest import Client, running
 
     with (
         running({"features": BOX, "parameters": {"height": 10}}, tmp_path) as daemon,
@@ -128,13 +129,13 @@ def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path: Path):
         found = client.call("face_sketch_plane", handle=top)
         assert found["plane"]["feature"] == "b"
         assert found["resolved"]["origin"][2] == pytest.approx(10)
-        sketch = {
+        sketch: Payload = {
             "id": "p",
             "type": "sketch",
             "plane": found["plane"],
             "rect": {"width": 4, "height": 4},
         }
-        pad = {"id": "e", "type": "extrude", "profile": "p", "base": "b", "distance": 5}
+        pad: Payload = {"id": "e", "type": "extrude", "profile": "p", "base": "b", "distance": 5}
         client.call(
             "apply_edit",
             edits=[
@@ -160,9 +161,7 @@ def test_a_picked_face_becomes_a_plane_that_follows_it(tmp_path: Path):
 
 
 def test_a_face_of_the_second_body_names_that_body(tmp_path: Path) -> None:
-    from conftest import running
-
-    from sprocket_engine.rpc import Client
+    from conftest import Client, running
 
     second = [
         {

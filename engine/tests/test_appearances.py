@@ -2,12 +2,12 @@ from pathlib import Path
 
 import pytest
 from build123d import Box
+from conftest import Payload
 
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.mesh import NO_COLOUR, export_mesh, face_colours
-from sprocket_engine.model import JSONObject
 
-TOP: JSONObject = {"select": [{"op": "faces"}, {"op": "within", "box": [-1, -1, 4.9, 1, 1, 5.1]}]}
+TOP: Payload = {"select": [{"op": "faces"}, {"op": "within", "box": [-1, -1, 4.9, 1, 1, 5.1]}]}
 
 
 def test_within_colours_only_the_face_inside_the_box() -> None:
@@ -16,7 +16,7 @@ def test_within_colours_only_the_face_inside_the_box() -> None:
 
 
 def test_a_later_appearance_wins() -> None:
-    everything = {"select": [{"op": "faces"}]}
+    everything: Payload = {"select": [{"op": "faces"}]}
     colours = face_colours(
         Box(2, 2, 10),
         [

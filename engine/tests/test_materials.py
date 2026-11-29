@@ -9,14 +9,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import running
+from conftest import Client, running
 from test_bodies import CASE
 
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.materials import PRESETS
 from sprocket_engine.mesh import NO_MATERIAL, export_mesh
 from sprocket_engine.replay import replay, with_settings
-from sprocket_engine.rpc import Client
 
 
 def read(path):
@@ -58,7 +57,9 @@ def test_a_body_finish_and_a_face_finish_reach_the_mesh_as_numbers(tmp_path: Pat
         },
     }
     part, path = export(tmp_path, {"case": {"material": "bare_metal"}}, [lid_top])
+    assert part is not None
     header, values = read(path)
+    assert values is not None
     assert header["version"] == 2
     assert header["bodies"][0]["material"] == "bare_metal"
     assert np.allclose(values[:6], PRESETS["bare_metal"])
@@ -96,7 +97,7 @@ def test_unknown_presets_are_refused(tmp_path: Path) -> None:
         Document.load(path)
 
 
-def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path: Path):
+def test_set_body_material_is_an_undoable_edit_an_agent_reads_back(tmp_path: Path) -> None:
     with (
         running({"features": CASE}, tmp_path) as daemon,
         Client(daemon.socket_path) as client,

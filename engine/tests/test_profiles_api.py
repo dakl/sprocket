@@ -8,23 +8,22 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import running
-from mcp import ClientSession
+from conftest import Client, Payload, running
+from mcp import ClientSession, types
 from test_mcp import drive
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
-from sprocket_engine.rpc import Client, RpcError
+from sprocket_engine.rpc import RpcError
 from sprocket_engine.viewer_files import features_summary
 
-RING_AND_DISC: list[JSONObject] = [
+RING_AND_DISC: Payload = [
     {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [40, 0]},
     {"id": "e2", "kind": "line", "p0": [40, 0], "p1": [40, 20]},
     {"id": "e3", "kind": "line", "p0": [40, 20], "p1": [0, 20]},
     {"id": "e4", "kind": "line", "p0": [0, 20], "p1": [0, 0]},
     {"id": "e5", "kind": "circle", "c": [20, 10], "r": 4},
 ]
-DOCUMENT: JSONObject = {
+DOCUMENT: Payload = {
     "features": [
         {"id": "f1", "type": "sketch", "plane": "XY", "entities": RING_AND_DISC},
         {
@@ -79,7 +78,7 @@ def test_get_profiles_refuses_a_feature_that_is_not_a_sketch(tmp_path: Path) -> 
 def test_the_viewer_gets_regions_for_every_sketch(tmp_path: Path) -> None:
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps(DOCUMENT))
-    entries = features_summary(Document.load(path), None)
+    entries: Payload = features_summary(Document.load(path), None)
     assert [len(entry["regions"]) for entry in entries] == [2, 1]
 
 
@@ -95,7 +94,8 @@ def test_a_parametric_sketch_reaches_the_viewer_as_numbers_and_keeps_its_express
     }
     path = tmp_path / "part.sprocket"
     path.write_text(json.dumps(document))
-    (entry,) = features_summary(Document.load(path), None)
+    entries: Payload = features_summary(Document.load(path), None)
+    (entry,) = entries
     # The form edits the raw feature, so the expression stays there.
     assert entry["feature"]["entities"][4]["r"] == "=w/10"
     # The viewer draws from `resolved`, which must hold only numbers.
@@ -123,7 +123,7 @@ def test_a_sketch_the_engine_cannot_read_still_lists_with_no_regions(tmp_path: P
 
 def test_an_agent_reads_profiles_through_mcp_and_extrudes_one(tmp_path: Path) -> None:
     async def work(session: ClientSession):
-        listed = await session.call_tool("get_profiles", {"feature": "f1"})
+        listed: Payload = await session.call_tool("get_profiles", {"feature": "f1"})
         profiles = json.loads(listed.content[0].text)["profiles"]
         disc = next(profile for profile in profiles if profile["bounded_by"] == ["e5"])
         added = await session.call_tool(
@@ -138,6 +138,6 @@ def test_an_agent_reads_profiles_through_mcp_and_extrudes_one(tmp_path: Path) ->
     with running(DOCUMENT, tmp_path) as daemon:
         added, measured = drive(daemon, work)
     assert not added.is_error, added.content
-    assert json.loads(measured.content[0].text)["volume"] == pytest.approx(
-        3.141592653589793 * 16 * 5, rel=1e-6
-    )
+    (content,) = measured.content
+    assert isinstance(content, types.TextContent)
+    assert json.loads(content.text)["volume"] == pytest.approx(3.141592653589793 * 16 * 5, rel=1e-6)

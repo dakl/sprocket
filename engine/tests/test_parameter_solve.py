@@ -12,20 +12,17 @@ from pathlib import Path
 import pytest
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.model import JSONObject
 from sprocket_engine.replay import replay
 
 pytest.importorskip("planegcs")
 
 from typing import Never
 
-from conftest import running
+from conftest import Client, Payload, running
 from test_sketch_reference import entity, rectangle
 
-from sprocket_engine.rpc import Client
 
-
-def box_sketch(width="=w", extra=()):
+def box_sketch(width: Payload = "=w", extra: Payload = ()) -> Payload:
     return {
         "id": "s",
         "type": "sketch",
@@ -57,11 +54,13 @@ def box_sketch(width="=w", extra=()):
     }
 
 
-EXTRUDE: JSONObject = {"id": "x", "type": "extrude", "profile": "s", "distance": 10}
+EXTRUDE: Payload = {"id": "x", "type": "extrude", "profile": "s", "distance": 10}
 
 
 def volume(document):
-    return replay(document.for_replay()).volume
+    part = replay(document.for_replay())
+    assert part is not None
+    return part.volume
 
 
 def set_w(document, value):
@@ -74,7 +73,8 @@ def test_a_parameter_that_drives_a_dimension_moves_the_sketch_and_the_part() -> 
     assert volume(document) == pytest.approx(8000)
     set_w(document, 60)
     assert volume(document) == pytest.approx(12000)
-    sketch = document.features[0]
+    sketch: Payload = document.features[0]
+    assert sketch is not None
     assert entity(sketch, "e1")["p1"] == pytest.approx([60, 0])
     assert entity(sketch, "e3")["p0"] == pytest.approx([60, 20])
     # The dimension still reads the parameter.
@@ -108,8 +108,8 @@ def test_a_parameter_no_sketch_uses_does_not_solve_anything(
 
 def test_a_sketch_that_projects_from_the_driven_one_follows_it() -> None:
     """The gap to the outer right edge holds, so the inner one moves with the outer width."""
-    outer = box_sketch()
-    inner = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(45, 5, 55, 15)}
+    outer: Payload = box_sketch()
+    inner: Payload = {"id": "f2", "type": "sketch", "plane": "XY", **rectangle(45, 5, 55, 15)}
     document = Document(copy.deepcopy([outer, inner]), 2, {"w": 40})
     document.apply_edits(
         [
@@ -152,7 +152,7 @@ def test_a_sketch_that_projects_from_the_driven_one_follows_it() -> None:
 
 def test_a_value_that_leaves_the_sketch_unsolvable_is_refused_and_changes_nothing() -> None:
     # A second dimension on the same width, fixed at 40: only w = 40 satisfies both.
-    over = box_sketch(
+    over: Payload = box_sketch(
         extra=[{"id": "twice", "kind": "distance", "a": "e1.p0", "b": "e1.p1", "value": 40}]
     )
     document = Document([over, EXTRUDE], 2, {"w": 40})
@@ -175,7 +175,7 @@ def test_without_the_solver_the_reply_names_the_sketches_it_could_not_move(
     assert entity(document.features[0], "e1")["p1"] == [40, 0]
 
 
-def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path: Path):
+def test_the_daemon_moves_the_sketch_and_undo_puts_it_back(tmp_path: Path) -> None:
     with (
         running(
             {

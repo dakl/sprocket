@@ -7,13 +7,14 @@ combining, a sketch on a lofted side, and the errors.
 import math
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.regions import ProfileError
 from sprocket_engine.replay import replay
 
 
-def circle(sketch_id, z, radius):
+def circle(sketch_id, z, radius) -> Payload:
     return {
         "id": sketch_id,
         "type": "sketch",
@@ -43,18 +44,21 @@ def test_two_circles_loft_to_a_cone_frustum() -> None:
             {"id": "l", "type": "loft", "sections": ["a", "b"]},
         ]
     )
+    assert part is not None
     assert part.volume == pytest.approx(math.pi * 10 / 3 * (100 + 50 + 25), rel=1e-4)
 
 
 def test_a_smooth_loft_bulges_past_a_ruled_one_through_a_wide_middle() -> None:
     sections = [circle("a", 0, 5), circle("b", 10, 10), circle("c", 20, 5)]
     smooth, _ = build([*sections, {"id": "l", "type": "loft", "sections": ["a", "b", "c"]}])
+    assert smooth is not None
     ruled, _ = build(
         [
             *sections,
             {"id": "l", "type": "loft", "sections": ["a", "b", "c"], "ruled": True},
         ]
     )
+    assert ruled is not None
     two_frustums = 2 * math.pi * 10 / 3 * (25 + 50 + 100)
     assert ruled.volume == pytest.approx(two_frustums, rel=1e-4)
     assert smooth.volume > ruled.volume
@@ -74,6 +78,7 @@ def test_cut_mode_removes_the_loft_from_the_base() -> None:
         "mode": "cut",
     }
     part, ctx = build([*block, square("a", 0, 20), square("b", 10, 10), loft])
+    assert part is not None
     assert part.volume == pytest.approx(30 * 30 * 10 - 7000 / 3, rel=1e-6)
     assert [body.id for body in ctx.bodies] == ["block"]
 

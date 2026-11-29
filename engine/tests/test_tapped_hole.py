@@ -3,15 +3,15 @@
 import math
 
 import pytest
-from build123d import Part
+from build123d import Compound
+from conftest import Payload
 
 from sprocket_engine.document import Document
-from sprocket_engine.model import JSONObject
 from sprocket_engine.ops.thread import open_ends
 from sprocket_engine.replay import Context, ReplayError, replay
 from sprocket_engine.viewer_files import features_summary
 
-PLATE: list[JSONObject] = [
+PLATE: Payload = [
     {"id": "ps", "type": "sketch", "plane": "XY", "rect": {"width": 20, "height": 10}},
     {"id": "plate", "type": "extrude", "profile": "ps", "distance": 6},
 ]
@@ -27,15 +27,18 @@ def tapped(**extra: object) -> dict[str, object]:
     }
 
 
-def build(features: list[dict]) -> tuple[Part, Document, Context]:
+def build(features: list[dict]) -> tuple[Compound, Document, Context]:
     document = Document(features)
     part, ctx = replay(document.for_replay(), return_context=True)
+    assert part is not None
     return part, document, ctx
 
 
-def threads(features: list[dict]) -> list[dict]:
+def threads(features: list[dict]) -> list[Payload]:
     _, document, ctx = build(features)
-    entry = next(item for item in features_summary(document, None, ctx) if item["id"] == "h")
+    entry: Payload = next(
+        item for item in features_summary(document, None, ctx) if item["id"] == "h"
+    )
     return entry["threads"]
 
 
