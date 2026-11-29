@@ -154,7 +154,7 @@
   function arcPoints(degrees) {
     const count = Math.max(2, Math.ceil(Math.abs(degrees) / 5) + 1);
     const points = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count; i += 1) {
       const angle = (((degrees * i) / (count - 1)) * Math.PI) / 180;
       points.push([Math.cos(angle), Math.sin(angle), 0]);
     }

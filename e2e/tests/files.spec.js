@@ -71,10 +71,7 @@ test("opening a document drops a sketch in progress, which belonged to the old o
   await settled(page);
 });
 
-test("opening a file leaves it as it was, and a bad file changes nothing", async ({
-  page,
-  request,
-}) => {
+test("opening a file leaves it as it was, and a bad file changes nothing", async ({ request }) => {
   const file = writeDocument("cylinder.sprocket", CYLINDER);
   const before = fs.readFileSync(file, "utf8");
   await rpc(request, "open_document", { path: file });

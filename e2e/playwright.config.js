@@ -12,6 +12,7 @@ module.exports = defineConfig({
   fullyParallel: false,
   reporter: "list",
   use: {
+    // biome-ignore lint/style/useNamingConvention: Playwright's own option name
     baseURL: `http://127.0.0.1:${PORT}`,
     viewport: { width: 1280, height: 800 },
     // The installed Chrome, so no browser download is needed. SwiftShader

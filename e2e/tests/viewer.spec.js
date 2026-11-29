@@ -214,6 +214,7 @@ test("every op in the timeline has an icon, a boolean included", async ({ page, 
   // A boolean and a fillet both showed "?". An op registered tomorrow fails here
   // until its icon is added, which is cheaper than finding out from a screenshot.
   const ops = Object.keys(await (await request.get("/schemas.json")).json());
+  // biome-ignore lint/correctness/noUndeclaredVariables: a top-level const of the page's own script
   const icons = await page.evaluate(() => Object.keys(FEATURE_ICONS));
   expect(icons).toEqual(expect.arrayContaining(ops));
 });
@@ -316,7 +317,7 @@ test("push/pull saves the picked face as a selector, and the feature survives a 
   await page.waitForFunction(() => !globalThis.__tcad.extruding);
   await settled(page);
 
-  const features = (await rpc(request, "get_document")).features;
+  const { features } = await rpc(request, "get_document");
   const pushed = features.at(-1);
   expect(pushed.type).toBe("extrude_face");
   expect(pushed.face.expected_count).toBe(1);
@@ -404,9 +405,10 @@ test("a second client's edits update the open page live, keeping camera and sele
   await settled(page);
   expect(await page.evaluate(() => globalThis.__sameLoad)).toBe(true);
   const after = await page.evaluate(() => globalThis.__tcad.camera);
-  [...after.position, ...after.target].forEach((value, k) =>
-    expect(value).toBeCloseTo([...camera.position, ...camera.target][k], 6),
-  );
+  const before = [...camera.position, ...camera.target];
+  for (const [k, value] of [...after.position, ...after.target].entries()) {
+    expect(value).toBeCloseTo(before[k], 6);
+  }
   await rpc(request, "set_appearances", { appearances: [] });
   await rpc(request, "set_body", { id: "f2", color: null });
 });
@@ -740,7 +742,7 @@ test("a referenced file rewritten on disk rebuilds the open document live", asyn
   await page.waitForFunction(() =>
     globalThis.__tcad.bodies.some((body) => body.reference && body.faces === 6),
   );
-  const revision = (await rpc(request, "get_document")).revision;
+  const { revision } = await rpc(request, "get_document");
 
   rewriteOnDisk(boardPath, (document) => {
     document.features.push(
@@ -897,7 +899,7 @@ test("fillet: Shift-click two edges, set a radius, see the preview, Enter applie
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 3, null, SLOW);
   await settled(page);
   expect(await timelineTypes(page)).toEqual(["sketch", "extrude", "fillet"]);
-  const feature = (await rpc(request, "get_document")).features[2];
+  const feature = (await rpc(request, "get_document")).features.at(2);
   expect(feature.radius).toBe(2);
   expect(feature.edges.expected_count).toBe(2);
   expect((await rpc(request, "measure")).volume).toBeLessThan(12_000 - 1);
@@ -963,10 +965,7 @@ test("chamfer: C on a selected edge previews and applies a distance", async ({ p
   await undoOnce(page);
 });
 
-test("Shell and Hole enable when the part arrives after the timeline", async ({
-  page,
-  request,
-}) => {
+test("Shell and Hole enable when the part arrives after the timeline", async ({ page }) => {
   // The mesh file is the slow one here, so the timeline lands first. The
   // toolbar has to follow the mesh, not just the timeline and the selection.
   await page.route(PART_MESH, async (route) => {
@@ -1000,7 +999,7 @@ test("shell: the picked face is left open, and with none the part becomes a clos
   await page.locator("#modify-ok").click();
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 3, null, SLOW);
   await settled(page);
-  const closed = (await rpc(request, "get_document")).features[2];
+  const closed = (await rpc(request, "get_document")).features.at(2);
   expect(closed.open).toBeUndefined();
   expect((await rpc(request, "measure")).volume).toBeCloseTo(12_000 - 36 * 26 * 6, 2);
   await undoOnce(page);
@@ -1169,9 +1168,9 @@ test("modify tools build on the body that was picked, not the newest one", async
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 5, null, SLOW);
   await settled(page);
-  const fillet = (await rpc(request, "get_document")).features[4];
+  const fillet = (await rpc(request, "get_document")).features.at(4);
   expect([fillet.type, fillet.base]).toEqual(["fillet", "f2"]);
-  const bodies = (await rpc(request, "get_bodies")).bodies;
+  const { bodies } = await rpc(request, "get_bodies");
   expect(bodies.map((body) => body.id)).toEqual(["f2", "f4"]);
   expect(bodies[0].volume).toBeLessThan(12_000 - 0.5);
   expect(bodies[1].volume).toBeCloseTo(12_000, 3);

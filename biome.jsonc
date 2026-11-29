@@ -57,6 +57,15 @@
       "includes": ["**"],
       "linter": {
         "rules": {
+          "complexity": {
+            // Each viewer file is one IIFE, the classic-script stand-in for a
+            // module, so the wrapper's length is the file's length, which
+            // noExcessiveLinesPerFile (off, below) already leaves alone.
+            "noExcessiveLinesPerFunction": {
+              "level": "error",
+              "options": { "skipIifes": true }
+            }
+          },
           "style": {
             "noTernary": "off",
             "noCommonJs": "off",
@@ -74,9 +83,13 @@
                 "conventions": [
                   // Object keys are the engine's wire format (rollback_index,
                   // feature_id), and some methods are named after wire ops.
+                  // CONSTANT_CASE too: each file's `api` object exports its
+                  // constants under their own names (PALETTE, ORIGIN), and the
+                  // engine's plane and axis names (XY, Z) are keys.
+                  // Daniel's call, 2026-11-29.
                   {
                     "selector": { "kind": "objectLiteralProperty" },
-                    "formats": ["camelCase", "snake_case"]
+                    "formats": ["camelCase", "snake_case", "CONSTANT_CASE"]
                   },
                   {
                     "selector": { "kind": "objectLiteralMethod" },
@@ -109,6 +122,23 @@
           },
           "style": {
             "noProcessEnv": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["e2e/**"],
+      "linter": {
+        "rules": {
+          "performance": {
+            // A browser test drives one page, one step after the other: a
+            // click has to land before the next one is sent.
+            "noAwaitInLoops": "off"
+          },
+          "security": {
+            // It reads CSS selectors such as [data-hex="#2f9e44"] as keys, and
+            // a test holds no secrets.
+            "noSecrets": "off"
           }
         }
       }

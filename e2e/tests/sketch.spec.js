@@ -95,7 +95,7 @@ test("sketch a rectangle, dimension it, finish, and extrude it into the box the 
   ).toEqual([40, 20]);
 
   await finishSketch(page);
-  const feature = (await rpc(request, "get_document")).features[0];
+  const [feature] = (await rpc(request, "get_document")).features;
   expect(feature.type).toBe("sketch");
   expect(feature.entities).toHaveLength(4);
 
@@ -132,7 +132,7 @@ test("a circle across a side cuts three regions, and picking one extrudes just t
   await expect.poll(async () => (await sketchState(page)).entities.length).toBe(5);
   await finishSketch(page);
 
-  const regions = (await page.evaluate(() => globalThis.__tcad.regions))[0].regions;
+  const [{ regions }] = await page.evaluate(() => globalThis.__tcad.regions);
   expect(regions).toHaveLength(3);
   const smallest = regions.reduce(
     (best, region, index) => (region.area < regions[best].area ? index : best),
@@ -161,7 +161,7 @@ test("a circle inside a circle cuts a hole: picking the ring extrudes a tube, no
   await expect.poll(async () => (await sketchState(page)).entities.length).toBe(2);
   await finishSketch(page);
 
-  const regions = (await page.evaluate(() => globalThis.__tcad.regions))[0].regions;
+  const [{ regions }] = await page.evaluate(() => globalThis.__tcad.regions);
   expect(regions).toHaveLength(2);
   const ring = regions.reduce(
     (best, region, index) => (region.area > regions[best].area ? index : best),
@@ -513,7 +513,7 @@ test("the constraint buttons act on the selection: horizontal levels a line, tan
 
   // Line and circle together: tangent becomes available, and the circle ends
   // up one radius from the line.
-  const circle = entities[1];
+  const [, circle] = entities;
   // Applying a constraint clears the selection, so pick the line again.
   await click(page, [10, entities[0].p0[1]]);
   await expect.poll(async () => (await sketchState(page)).selection).toEqual(["e1"]);
@@ -644,14 +644,14 @@ test("a change made in an open sketch reaches the document before Finish, and Ca
   await click(page, [20, 0]);
   await dimension(page, 50);
   await expect.poll(async () => (await sketchState(page)).synced).toBe(true);
-  const saved = (await rpc(request, "get_document")).features[0];
+  const [saved] = (await rpc(request, "get_document")).features;
   expect(saved.constraints.filter((item) => item.kind === "distance")).toHaveLength(1);
   expect(saved.entities[0].p1[0]).toBeCloseTo(50, 6);
 
   await page.locator("#sketch-cancel").click();
   await page.waitForFunction(() => !globalThis.__tcad.sketch.active);
   await settled(page);
-  const restored = (await rpc(request, "get_document")).features[0];
+  const [restored] = (await rpc(request, "get_document")).features;
   expect(restored.constraints.filter((item) => item.kind === "distance")).toHaveLength(0);
   expect(restored.entities[0].p1[0]).toBeCloseTo(40, 6);
 });
@@ -728,7 +728,7 @@ test("pick a face, press Sketch: the sketch sits on that face and follows it whe
   await drawRectangle(page, [-5, -5], [5, 5]);
   await finishSketch(page);
 
-  const sketch = (await rpc(request, "get_document")).features[2];
+  const sketch = (await rpc(request, "get_document")).features.at(2);
   expect(sketch.type).toBe("sketch");
   expect(sketch.plane.feature).toBe("f2");
   expect(sketch.plane.face.expected_count).toBe(1);

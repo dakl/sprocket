@@ -459,21 +459,13 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
 
   /// Whether `field` is on the panel for `values`.
   function visible(field, values) {
-    if (field.showWhen) {
-      for (const [name, allowed] of Object.entries(field.showWhen)) {
-        if (!allowed.includes(values[name])) {
-          return false;
-        }
-      }
-    }
-    if (field.hideWhen) {
-      for (const [name, hidden] of Object.entries(field.hideWhen)) {
-        if (values[name] === hidden) {
-          return false;
-        }
-      }
-    }
-    return true;
+    const shown = Object.entries(field.showWhen || {}).every(([name, allowed]) =>
+      allowed.includes(values[name]),
+    );
+    const hidden = Object.entries(field.hideWhen || {}).some(
+      ([name, value]) => values[name] === value,
+    );
+    return shown && !hidden;
   }
 
   /// "2", "2.5" or "2.5 mm" as a number, NaN for anything else.
@@ -488,7 +480,12 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     if (!POSITIVE(value)) {
       return fallback;
     }
-    const step = value < 2 ? 0.1 : value < 20 ? 0.5 : 1;
+    let step = 1;
+    if (value < 2) {
+      step = 0.1;
+    } else if (value < 20) {
+      step = 0.5;
+    }
     return Math.max(step, Math.round(Math.round(value / step) * step * 100) / 100);
   }
 
@@ -511,118 +508,131 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
         values[field.name] = offered[0].value;
       }
     }
-    if (kind === "thread" && scale && scale.diameter) {
-      values.designation = threadSize(scale.diameter);
+    if (scale && Object.hasOwn(SIZED, kind)) {
+      SIZED[kind](values, scale);
     }
-    if (kind === "point" && scale && scale.at) {
-      Object.assign(values, { x: scale.at[0], y: scale.at[1], z: scale.at[2] });
-    }
-    if (kind === "plane" && scale && scale.box) {
-      values.offset = nice(Math.max(...scale.box) * 0.25, values.offset);
-    }
-    const smallest = scale?.box ? Math.min(...scale.box.filter(POSITIVE)) : Number.NaN;
-    if (kind === "fillet") {
-      values.radius = nice(smallest * 0.05, values.radius);
-    }
-    if (kind === "chamfer") {
-      values.length = nice(smallest * 0.05, values.length);
-    }
-    if (kind === "shell") {
-      values.thickness = nice(smallest * 0.08, values.thickness);
-    }
-    if (kind === "hole" && scale && scale.face) {
+    return values;
+  }
+
+  const smallestSide = (scale) =>
+    scale.box ? Math.min(...scale.box.filter(POSITIVE)) : Number.NaN;
+
+  /// For each tool that sizes itself to the part, how it changes `values`.
+  const SIZED = {
+    thread: (values, scale) => {
+      if (scale.diameter) {
+        values.designation = threadSize(scale.diameter);
+      }
+    },
+    point: (values, scale) => {
+      if (scale.at) {
+        Object.assign(values, { x: scale.at[0], y: scale.at[1], z: scale.at[2] });
+      }
+    },
+    plane: (values, scale) => {
+      if (scale.box) {
+        values.offset = nice(Math.max(...scale.box) * 0.25, values.offset);
+      }
+    },
+    fillet: (values, scale) => {
+      values.radius = nice(smallestSide(scale) * 0.05, values.radius);
+    },
+    chamfer: (values, scale) => {
+      values.length = nice(smallestSide(scale) * 0.05, values.length);
+    },
+    shell: (values, scale) => {
+      values.thickness = nice(smallestSide(scale) * 0.08, values.thickness);
+    },
+    hole: (values, scale) => {
+      if (!scale.face) {
+        return;
+      }
       const diameter = nice(Math.min(...scale.face) * 0.15, values.diameter);
       values.diameter = diameter;
       values.depth = nice(diameter * 1.25, values.depth);
       values.head_diameter = nice(diameter * 2, values.head_diameter);
       values.head_depth = nice(diameter * 0.75, values.head_depth);
       values.tap_size = threadSize(diameter);
-    }
-    return values;
-  }
+    },
+  };
 
   /// The feature (without an id) for `kind` from the panel's `values`, or
   /// {error}. `target` is {base, edges?, open?, point?, normal?}: the feature
   /// it builds on and what was picked, already turned into selectors.
   function featureFor(kind, values, target) {
     for (const field of TOOLS[kind].fields) {
-      if (field.type !== "number" || !visible(field, values)) {
-        continue;
-      }
-      const value = parseNumber(values[field.name]);
-      if (field.integer && !(Number.isInteger(value) && value >= field.min)) {
-        return { error: `${field.label} must be a whole number, at least ${field.min}` };
-      }
-      if (field.integer) {
-        continue;
-      }
-      if (field.anyNumber && !Number.isFinite(value)) {
-        return { error: `${field.label} must be a number` };
-      }
-      if (field.anyNumber) {
-        continue;
-      }
-      if (field.signed && !(Number.isFinite(value) && value !== 0)) {
-        return { error: `${field.label} must be a number, not 0` };
-      }
-      if (field.signed) {
-        continue;
-      }
-      if (!POSITIVE(value)) {
-        return { error: `${field.label} must be a number above 0` };
+      const error = field.type === "number" && visible(field, values) && numberError(field, values);
+      if (error) {
+        return { error };
       }
     }
-    const number = (name) => parseNumber(values[name]);
-    const choice = (name) => {
-      const found = target.choices?.[name]?.[values[name]];
-      return found === undefined ? null : found;
+    if (!Object.hasOwn(BUILDERS, kind)) {
+      return { error: `unknown tool ${kind}` };
+    }
+    // Mirror and the patterns act on the picked body's solid. "Into" is the body the copies join or are cut from.
+    const panel = {
+      values,
+      target,
+      number: (name) => parseNumber(values[name]),
+      choice: (name) => {
+        const found = target.choices?.[name]?.[values[name]];
+        return found === undefined ? null : found;
+      },
+      into: values.into === "same" ? target.tool : values.into,
+      mode: values.into !== "same" && values.mode === "cut" ? { mode: "cut" } : {},
     };
-    if (kind === "primitive") {
-      const feature = { type: "primitive", shape: values.shape };
-      const plane = choice("plane");
-      if (plane !== null && plane !== "XY") {
-        feature.plane = plane;
-      }
-      if (number("x") !== 0 || number("y") !== 0) {
-        feature.at = [number("x"), number("y")];
-      }
-      for (const name of PRIMITIVE_SIZES[values.shape]) {
-        feature[name] = number(name);
-      }
-      if (values.shape === "cone") {
-        if (!(feature.top_radius >= 0)) {
-          return { error: "Top radius must be 0 or more" };
-        }
-        if (feature.top_radius === 0) {
-          delete feature.top_radius;
-        }
-      }
-      if (values.shape === "torus" && feature.minor_radius >= feature.major_radius) {
-        return { error: "Tube radius must be smaller than the ring radius" };
-      }
-      return { ...feature, ...intoFields(values) };
+    return BUILDERS[kind](panel);
+  }
+
+  /// What is wrong with a number field's text, or null when it will do.
+  function numberError(field, values) {
+    const [ok, message] = numberRule(field, parseNumber(values[field.name]));
+    return ok ? null : message;
+  }
+
+  /// [whether `value` suits `field`, the message when it does not].
+  function numberRule(field, value) {
+    if (field.integer) {
+      return [
+        Number.isInteger(value) && value >= field.min,
+        `${field.label} must be a whole number, at least ${field.min}`,
+      ];
     }
-    if (kind === "move") {
-      const feature = { type: "move", [values.copy ? "tool" : "base"]: target.tool };
-      const shift = ["dx", "dy", "dz"].map(number);
-      if (shift.some((value) => value !== 0)) {
-        feature.translate = shift;
-      }
-      if (number("angle") !== 0) {
-        feature.rotate = { axis: choice("axis") ?? values.axis, angle: number("angle") };
-      }
-      if (!(feature.translate || feature.rotate)) {
-        return { error: "Give a distance or an angle to move it by" };
-      }
-      return feature;
+    if (field.anyNumber) {
+      return [Number.isFinite(value), `${field.label} must be a number`];
     }
-    if (kind === "fillet") {
-      return { type: "fillet", base: target.base, edges: target.edges, radius: number("radius") };
+    if (field.signed) {
+      return [Number.isFinite(value) && value !== 0, `${field.label} must be a number, not 0`];
     }
-    if (kind === "chamfer") {
-      return { type: "chamfer", base: target.base, edges: target.edges, length: number("length") };
-    }
-    if (kind === "revolve") {
+    return [POSITIVE(value), `${field.label} must be a number above 0`];
+  }
+
+  const rounded = (value) => Math.round(value * 1e4) / 1e4;
+
+  /// A choice the panel needs, or {error} with `message` when it has none.
+  function required(panel, name, message, build) {
+    const picked = panel.choice(name);
+    return picked === null ? { error: message } : build(picked);
+  }
+
+  /// For each tool, its feature from the panel: {values, target, number(name),
+  /// choice(name), into, mode}. Or {error}.
+  const BUILDERS = {
+    primitive: primitiveFeature,
+    move: moveFeature,
+    fillet: ({ target, number }) => ({
+      type: "fillet",
+      base: target.base,
+      edges: target.edges,
+      radius: number("radius"),
+    }),
+    chamfer: ({ target, number }) => ({
+      type: "chamfer",
+      base: target.base,
+      edges: target.edges,
+      length: number("length"),
+    }),
+    revolve: ({ values, target, number }) => {
       const angle = number("angle");
       if (angle > 360) {
         return { error: "Angle must be 360 or less" };
@@ -633,8 +643,8 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
         axis: values.axis,
         ...(angle === 360 ? {} : { angle }),
       };
-    }
-    if (kind === "shell") {
+    },
+    shell: ({ values, target, number }) => {
       const feature = { type: "shell", base: target.base, thickness: number("thickness") };
       if (target.open && !values.closed) {
         feature.open = target.open;
@@ -643,120 +653,51 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
         feature.outward = true;
       }
       return feature;
-    }
-    if (kind === "hole") {
-      /** @type {HoleFeature} */
-      const feature = {
-        type: "hole",
-        base: target.base,
-        points: [target.point.map((value) => Math.round(value * 1e4) / 1e4)],
-        direction: target.normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
-        kind: values.kind,
-      };
-      // A tapped hole's head must clear the thread, not just the tap drill.
-      let bore = number("diameter");
-      if (values.tapped) {
-        feature.thread = threadFit(values, "tap_", values.tap_size);
-        bore = Number(feature.thread.designation.slice(1));
-      } else {
-        feature.diameter = bore;
-      }
-      if (values.through) {
-        feature.through = true;
-      } else {
-        feature.depth = number("depth");
-      }
-      if (values.kind !== "simple") {
-        feature.head_diameter = number("head_diameter");
-        if (feature.head_diameter <= bore) {
-          return {
-            error: values.tapped
-              ? "Head dia must be larger than the thread"
-              : "Head dia must be larger than Diameter",
-          };
-        }
-        if (values.kind === "counterbore") {
-          feature.head_depth = number("head_depth");
-        } else {
-          feature.head_angle = number("head_angle");
-        }
-      }
-      return feature;
-    }
-    const rounded = (value) => Math.round(value * 1e4) / 1e4;
-    if (kind === "plane") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to start from" };
-      }
-      return { type: "plane", plane, offset: number("offset") };
-    }
-    if (kind === "axis") {
-      if (!target.axis) {
-        return { error: "Pick a round face or an edge first" };
-      }
-      return { type: "axis", axis: target.axis };
-    }
-    if (kind === "point") {
-      return {
-        type: "point",
-        at: [rounded(number("x")), rounded(number("y")), rounded(number("z"))],
-      };
-    }
-    if (kind === "combine") {
+    },
+    hole: holeFeature,
+    plane: (panel) =>
+      required(panel, "plane", "Pick the plane to start from", (plane) => ({
+        type: "plane",
+        plane,
+        offset: panel.number("offset"),
+      })),
+    axis: ({ target }) =>
+      target.axis
+        ? { type: "axis", axis: target.axis }
+        : { error: "Pick a round face or an edge first" },
+    point: ({ number }) => ({
+      type: "point",
+      at: [rounded(number("x")), rounded(number("y")), rounded(number("z"))],
+    }),
+    combine: ({ values }) => {
       if (values.target === values.tool) {
         return { error: "Target and tool must be different bodies" };
       }
       const operation = { join: "union", cut: "subtract", intersect: "intersect" }[values.mode];
       return { type: "boolean", operation, base: values.target, tool: values.tool };
-    }
-    if (kind === "draft") {
-      const angle = number("angle");
+    },
+    draft: (panel) => {
+      const angle = panel.number("angle");
       if (!(Math.abs(angle) < 45)) {
         return { error: "Angle must be between -45 and 45" };
       }
-      const neutral = choice("neutral");
-      if (neutral === null) {
-        return { error: "Pick the neutral plane" };
-      }
-      return { type: "draft", base: target.base, faces: target.faces, neutral, angle };
-    }
-    if (kind === "split") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to split along" };
-      }
-      return {
+      return required(panel, "neutral", "Pick the neutral plane", (neutral) => ({
+        type: "draft",
+        base: panel.target.base,
+        faces: panel.target.faces,
+        neutral,
+        angle,
+      }));
+    },
+    split: (panel) =>
+      required(panel, "plane", "Pick the plane to split along", (plane) => ({
         type: "split",
-        base: target.tool,
+        base: panel.target.tool,
         plane,
-        ...(values.keep === "both" ? {} : { keep: values.keep }),
-      };
-    }
-    if (kind === "thread") {
-      /** @type {Record<string, unknown>} */
-      /** @type {ThreadFeature} */
-      const feature = {
-        type: "thread",
-        base: target.base,
-        face: target.face,
-        ...threadFit(values, "", values.designation),
-      };
-      if (!values.full) {
-        if (!(number("offset") >= 0)) {
-          return { error: "Offset must be 0 or more" };
-        }
-        feature.length = number("length");
-        if (number("offset") > 0) {
-          feature.offset = number("offset");
-        }
-        if (values.from_end) {
-          feature.from_end = true;
-        }
-      }
-      return feature;
-    }
-    if (kind === "sweep") {
+        ...(panel.values.keep === "both" ? {} : { keep: panel.values.keep }),
+      })),
+    thread: threadFeature,
+    sweep: ({ values, target }) => {
       if (!values.path) {
         return { error: "Pick the path sketch" };
       }
@@ -769,65 +710,173 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
         path: { sketch: values.path },
         ...intoFields(values),
       };
-    }
-    if (kind === "loft") {
-      const sections = [values.first, values.second, values.third].filter(
-        (id) => id && id !== "none",
-      );
-      if (sections.length < 2) {
-        return { error: "Pick at least two sketches" };
-      }
-      if (new Set(sections).size !== sections.length) {
-        return { error: "Each section must be a different sketch" };
-      }
-      return {
-        type: "loft",
-        sections,
-        ...(values.ruled ? { ruled: true } : {}),
-        ...intoFields(values),
-      };
-    }
-    // Mirror and the patterns act on the picked body's solid. "Into" is the body the copies join or are cut from.
-    const into = values.into === "same" ? target.tool : values.into;
-    const mode = values.into !== "same" && values.mode === "cut" ? { mode: "cut" } : {};
-    if (kind === "mirror") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to mirror across" };
-      }
-      return { type: "mirror", tool: target.tool, base: into, plane, ...mode };
-    }
-    if (kind === "linear") {
-      const direction = choice("direction");
-      if (direction === null) {
-        return { error: "Pick the direction" };
-      }
-      return {
+    },
+    loft: loftFeature,
+    mirror: (panel) =>
+      required(panel, "plane", "Pick the plane to mirror across", (plane) => ({
+        type: "mirror",
+        tool: panel.target.tool,
+        base: panel.into,
+        plane,
+        ...panel.mode,
+      })),
+    linear: (panel) =>
+      required(panel, "direction", "Pick the direction", (direction) => ({
         type: "pattern",
-        tool: target.tool,
-        base: into,
-        linear: { direction, count: number("count"), spacing: number("spacing") },
-        ...mode,
+        tool: panel.target.tool,
+        base: panel.into,
+        linear: { direction, count: panel.number("count"), spacing: panel.number("spacing") },
+        ...panel.mode,
+      })),
+    circular: circularFeature,
+  };
+
+  function primitiveFeature({ values, number, choice }) {
+    const feature = { type: "primitive", shape: values.shape };
+    const plane = choice("plane");
+    if (plane !== null && plane !== "XY") {
+      feature.plane = plane;
+    }
+    if (number("x") !== 0 || number("y") !== 0) {
+      feature.at = [number("x"), number("y")];
+    }
+    for (const name of PRIMITIVE_SIZES[values.shape]) {
+      feature[name] = number(name);
+    }
+    const error = primitiveError(values.shape, feature);
+    if (error) {
+      return { error };
+    }
+    // A cone that comes to a point leaves out its top radius.
+    const { top_radius: topRadius, ...rest } = feature;
+    const sized = values.shape === "cone" && topRadius === 0 ? rest : feature;
+    return { ...sized, ...intoFields(values) };
+  }
+
+  function primitiveError(shape, feature) {
+    if (shape === "cone" && !(feature.top_radius >= 0)) {
+      return "Top radius must be 0 or more";
+    }
+    if (shape === "torus" && feature.minor_radius >= feature.major_radius) {
+      return "Tube radius must be smaller than the ring radius";
+    }
+    return null;
+  }
+
+  function moveFeature({ values, target, number, choice }) {
+    const feature = { type: "move", [values.copy ? "tool" : "base"]: target.tool };
+    const shift = ["dx", "dy", "dz"].map(number);
+    if (shift.some((value) => value !== 0)) {
+      feature.translate = shift;
+    }
+    if (number("angle") !== 0) {
+      feature.rotate = { axis: choice("axis") ?? values.axis, angle: number("angle") };
+    }
+    if (!(feature.translate || feature.rotate)) {
+      return { error: "Give a distance or an angle to move it by" };
+    }
+    return feature;
+  }
+
+  function holeFeature({ values, target, number }) {
+    /** @type {HoleFeature} */
+    const feature = {
+      type: "hole",
+      base: target.base,
+      points: [target.point.map((value) => Math.round(value * 1e4) / 1e4)],
+      direction: target.normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
+      kind: values.kind,
+    };
+    // A tapped hole's head must clear the thread, not just the tap drill.
+    let bore = number("diameter");
+    if (values.tapped) {
+      feature.thread = threadFit(values, "tap_", values.tap_size);
+      bore = Number(feature.thread.designation.slice(1));
+    } else {
+      feature.diameter = bore;
+    }
+    if (values.through) {
+      feature.through = true;
+    } else {
+      feature.depth = number("depth");
+    }
+    return values.kind === "simple" ? feature : withHead(feature, values, number, bore);
+  }
+
+  /// A counterbored or countersunk hole's head, or {error} when it does not clear `bore`.
+  function withHead(feature, values, number, bore) {
+    feature.head_diameter = number("head_diameter");
+    if (feature.head_diameter <= bore) {
+      return {
+        error: values.tapped
+          ? "Head dia must be larger than the thread"
+          : "Head dia must be larger than Diameter",
       };
     }
-    if (kind === "circular") {
-      const axis = choice("axis");
-      if (axis === null) {
-        return { error: "Pick the axis" };
-      }
-      const angle = number("angle");
+    if (values.kind === "counterbore") {
+      feature.head_depth = number("head_depth");
+    } else {
+      feature.head_angle = number("head_angle");
+    }
+    return feature;
+  }
+
+  function threadFeature({ values, target, number }) {
+    /** @type {ThreadFeature} */
+    const feature = {
+      type: "thread",
+      base: target.base,
+      face: target.face,
+      ...threadFit(values, "", values.designation),
+    };
+    if (values.full) {
+      return feature;
+    }
+    if (!(number("offset") >= 0)) {
+      return { error: "Offset must be 0 or more" };
+    }
+    feature.length = number("length");
+    if (number("offset") > 0) {
+      feature.offset = number("offset");
+    }
+    if (values.from_end) {
+      feature.from_end = true;
+    }
+    return feature;
+  }
+
+  function loftFeature({ values }) {
+    const sections = [values.first, values.second, values.third].filter(
+      (id) => id && id !== "none",
+    );
+    if (sections.length < 2) {
+      return { error: "Pick at least two sketches" };
+    }
+    if (new Set(sections).size !== sections.length) {
+      return { error: "Each section must be a different sketch" };
+    }
+    return {
+      type: "loft",
+      sections,
+      ...(values.ruled ? { ruled: true } : {}),
+      ...intoFields(values),
+    };
+  }
+
+  function circularFeature(panel) {
+    return required(panel, "axis", "Pick the axis", (axis) => {
+      const angle = panel.number("angle");
       if (!(angle > 0 && angle <= 360)) {
         return { error: "Angle must be above 0 and at most 360" };
       }
       return {
         type: "pattern",
-        tool: target.tool,
-        base: into,
-        circular: { axis, count: number("count"), ...(angle === 360 ? {} : { angle }) },
-        ...mode,
+        tool: panel.target.tool,
+        base: panel.into,
+        circular: { axis, count: panel.number("count"), ...(angle === 360 ? {} : { angle }) },
+        ...panel.mode,
       };
-    }
-    return { error: `unknown tool ${kind}` };
+    });
   }
 
   const api = {

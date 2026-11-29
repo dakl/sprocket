@@ -107,6 +107,21 @@
   /// original's end. The mirror line itself is not copied. Returns
   /// {sketch, ids} with the new entity ids, or throws an Error.
   function mirrorEntities(sketch, ids, lineId) {
+    const mirror = mirrorAcross(sketch, lineId);
+    const sources = sketch.entities.filter(
+      (entity) => ids.includes(entity.id) && entity.id !== lineId,
+    );
+    if (sources.length === 0) {
+      fail("Select the shapes to mirror, then the line to mirror across");
+    }
+    const next = copy(sketch);
+    const created = sources.map((source) => addMirrored(next, source, lineId, mirror));
+    return { sketch: next, ids: created };
+  }
+
+  /// The line `lineId` as a mirror: {reflect(point), angle}, where an angle a
+  /// mirrors to angle - a.
+  function mirrorAcross(sketch, lineId) {
     const axis = sketch.entities.find((entity) => entity.id === lineId);
     if (axis?.kind !== "line") {
       fail("Mirror across a line");
@@ -123,58 +138,50 @@
       const foot = [ax + along * ux, ay + along * uy];
       return [2 * foot[0] - x, 2 * foot[1] - y];
     };
-    const mirrorAngle = 2 * Math.atan2(uy, ux);
-    const sources = sketch.entities.filter(
-      (entity) => ids.includes(entity.id) && entity.id !== lineId,
-    );
-    if (sources.length === 0) {
-      fail("Select the shapes to mirror, then the line to mirror across");
+    return { reflect, angle: 2 * Math.atan2(uy, ux) };
+  }
+
+  /// Adds the mirror copy of `source` to `next`, tied to it. Returns its id.
+  function addMirrored(next, source, lineId, { reflect, angle }) {
+    const id = nextId(next);
+    const entity = { id, kind: source.kind };
+    if (source.construction) {
+      entity.construction = true;
     }
-    const next = copy(sketch);
-    const created = [];
-    for (const source of sources) {
-      const id = nextId(next);
-      created.push(id);
-      const entity = { id, kind: source.kind };
-      if (source.construction) {
-        entity.construction = true;
-      }
-      const tie = (from, to) =>
-        next.constraints.push({
-          kind: "symmetric",
-          a: from,
-          b: to,
-          e: lineId,
-          id: nextConstraintId(next),
-        });
-      if (source.kind === "line") {
-        entity.p0 = reflect(source.p0);
-        entity.p1 = reflect(source.p1);
-        next.entities.push(entity);
-        tie(`${source.id}.p0`, `${id}.p0`);
-        tie(`${source.id}.p1`, `${id}.p1`);
-      } else {
-        entity.c = reflect(source.c);
-        entity.r = source.r;
-        if (source.kind === "arc") {
-          entity.a0 = mirrorAngle - source.a1;
-          entity.a1 = mirrorAngle - source.a0;
-          while (entity.a1 <= entity.a0) {
-            entity.a1 += TWO_PI;
-          }
-        }
-        next.entities.push(entity);
-        tie(`${source.id}.c`, `${id}.c`);
-        if (source.kind === "arc") {
-          tie(`${source.id}.p0`, `${id}.p1`);
-          tie(`${source.id}.p1`, `${id}.p0`);
-        }
-        if (source.kind === "circle") {
-          next.constraints.push({ kind: "equal", a: source.id, b: id, id: nextConstraintId(next) });
-        }
+    const tie = (from, to) =>
+      next.constraints.push({
+        kind: "symmetric",
+        a: `${source.id}.${from}`,
+        b: `${id}.${to}`,
+        e: lineId,
+        id: nextConstraintId(next),
+      });
+    if (source.kind === "line") {
+      entity.p0 = reflect(source.p0);
+      entity.p1 = reflect(source.p1);
+      next.entities.push(entity);
+      tie("p0", "p0");
+      tie("p1", "p1");
+      return id;
+    }
+    entity.c = reflect(source.c);
+    entity.r = source.r;
+    if (source.kind === "arc") {
+      entity.a0 = angle - source.a1;
+      entity.a1 = angle - source.a0;
+      while (entity.a1 <= entity.a0) {
+        entity.a1 += TWO_PI;
       }
     }
-    return { sketch: next, ids: created };
+    next.entities.push(entity);
+    tie("c", "c");
+    if (source.kind === "arc") {
+      tie("p0", "p1");
+      tie("p1", "p0");
+    } else {
+      next.constraints.push({ kind: "equal", a: source.id, b: id, id: nextConstraintId(next) });
+    }
+    return id;
   }
 
   /// The sketch with the construction flag flipped on the entities `ids` name:
@@ -193,17 +200,18 @@
       .filter((entity) => targets.has(entity.id))
       .every((entity) => entity.construction);
     const next = copy(sketch);
-    for (const entity of next.entities) {
-      if (!targets.has(entity.id)) {
-        continue;
-      }
-      if (make) {
-        entity.construction = true;
-      } else {
-        delete entity.construction;
-      }
-    }
+    next.entities = next.entities.map((entity) =>
+      targets.has(entity.id) ? withConstruction(entity, make) : entity,
+    );
     return next;
+  }
+
+  function withConstruction(entity, construction) {
+    if (construction) {
+      return { ...entity, construction: true };
+    }
+    const { construction: _was, ...rest } = entity;
+    return rest;
   }
 
   function addLine(sketch, p0, p1) {
@@ -453,20 +461,28 @@
     if (!(entity && ["p0", "p1"].includes(name))) {
       return null;
     }
-    let direction;
-    if (entity.kind === "line") {
-      const [from, to] = name === "p1" ? [entity.p0, entity.p1] : [entity.p1, entity.p0];
-      direction = [to[0] - from[0], to[1] - from[1]];
-    } else if (entity.kind === "arc") {
-      // Counter-clockwise the arc leaves p1 at +90° from its radius, and p0 the other way.
-      const angle = name === "p1" ? entity.a1 : entity.a0;
-      const sign = name === "p1" ? 1 : -1;
-      direction = [-Math.sin(angle) * sign, Math.cos(angle) * sign];
-    } else {
+    const direction = exitVector(entity, name);
+    if (!direction) {
       return null;
     }
     const size = Math.hypot(direction[0], direction[1]);
     return size < 1e-12 ? null : [direction[0] / size, direction[1] / size];
+  }
+
+  /// The direction a line or an arc leaves its end `name`, not yet unit
+  /// length. Null for a circle.
+  function exitVector(entity, name) {
+    if (entity.kind === "line") {
+      const [from, to] = name === "p1" ? [entity.p0, entity.p1] : [entity.p1, entity.p0];
+      return [to[0] - from[0], to[1] - from[1]];
+    }
+    if (entity.kind === "arc") {
+      // Counter-clockwise the arc leaves p1 at +90° from its radius, and p0 the other way.
+      const angle = name === "p1" ? entity.a1 : entity.a0;
+      const sign = name === "p1" ? 1 : -1;
+      return [-Math.sin(angle) * sign, Math.cos(angle) * sign];
+    }
+    return null;
   }
 
   /// The arc that leaves `start` along `direction` and ends at `end`, in the
@@ -565,11 +581,7 @@
     let grew = true;
     while (grew) {
       grew = false;
-      for (const constraint of sketch.constraints) {
-        if (constraint.kind !== "coincident") {
-          continue;
-        }
-        const [a, b] = [constraint.a, constraint.b];
+      for (const { a, b } of sketch.constraints.filter((item) => item.kind === "coincident")) {
         if (joined.has(a) !== joined.has(b)) {
           joined.add(a);
           joined.add(b);
@@ -603,6 +615,43 @@
     const corner = pointOf(sketch, reference);
     const lines = ends.map((end) => sketch.entities.find((entity) => entity.id === end.id));
     const far = ends.map((end, index) => lines[index][end.end === "p0" ? "p1" : "p0"]);
+    const arc = filletArc(corner, far, radius);
+
+    const next = copy(sketch);
+    const id = nextId(next);
+    for (const [index, end] of ends.entries()) {
+      next.entities.find((entity) => entity.id === end.id)[end.end] = arc.touch[index];
+    }
+    next.entities.push({ id, kind: "arc", c: arc.centre, r: radius, a0: arc.a0, a1: arc.a1 });
+    // What joined the corner now joins each line to its end of the arc.
+    const cornerPoints = new Set(ends.map((end) => end.reference));
+    // That includes a joint to the origin or to another shape's point: the line's end is no longer at the corner.
+    next.constraints = next.constraints.filter(
+      (constraint) =>
+        !(
+          constraint.kind === "coincident" &&
+          (cornerPoints.has(constraint.a) || cornerPoints.has(constraint.b))
+        ),
+    );
+    for (const [index, end] of ends.entries()) {
+      const arcEnd = (index === 0) === arc.startsAtFirst ? "p0" : "p1";
+      next.constraints.push({
+        kind: "coincident",
+        a: end.reference,
+        b: `${id}.${arcEnd}`,
+        id: nextConstraintId(next),
+      });
+      next.constraints.push({ kind: "tangent", a: end.id, b: id, id: nextConstraintId(next) });
+    }
+    next.constraints.push({ kind: "radius", e: id, value: radius, id: nextConstraintId(next) });
+    return { sketch: next, id, reach: arc.reach };
+  }
+
+  /// The arc of `radius` tangent to the two lines from `corner` to the points
+  /// `far`: {touch, centre, a0, a1, startsAtFirst, reach}. `touch` is where it
+  /// meets each line, `reach` how far that is from the corner. Throws when the
+  /// lines cannot take it.
+  function filletArc(corner, far, radius) {
     const lengths = far.map((point) => distance(point, corner));
     if (lengths.some((length) => length < 1e-9)) {
       fail("A line there has no length");
@@ -642,35 +691,7 @@
     while (a1 <= a0) {
       a1 += TWO_PI;
     }
-
-    const next = copy(sketch);
-    const id = nextId(next);
-    ends.forEach((end, index) => {
-      next.entities.find((entity) => entity.id === end.id)[end.end] = touch[index];
-    });
-    next.entities.push({ id, kind: "arc", c: centre, r: radius, a0, a1 });
-    // What joined the corner now joins each line to its end of the arc.
-    const cornerPoints = new Set(ends.map((end) => end.reference));
-    // That includes a joint to the origin or to another shape's point: the line's end is no longer at the corner.
-    next.constraints = next.constraints.filter(
-      (constraint) =>
-        !(
-          constraint.kind === "coincident" &&
-          (cornerPoints.has(constraint.a) || cornerPoints.has(constraint.b))
-        ),
-    );
-    ends.forEach((end, index) => {
-      const arcEnd = (startsAtFirst ? index === 0 : index === 1) ? "p0" : "p1";
-      next.constraints.push({
-        kind: "coincident",
-        a: end.reference,
-        b: `${id}.${arcEnd}`,
-        id: nextConstraintId(next),
-      });
-      next.constraints.push({ kind: "tangent", a: end.id, b: id, id: nextConstraintId(next) });
-    });
-    next.constraints.push({ kind: "radius", e: id, value: radius, id: nextConstraintId(next) });
-    return { sketch: next, id, reach };
+    return { touch, centre, a0, a1, startsAtFirst, reach };
   }
 
   /// A radius to offer for rounding the corner at `reference`: a quarter of the
@@ -751,10 +772,7 @@
   /// The nearest point within `radius`, skipping `exclude`, or null.
   function snapTarget(sketch, uv, radius, exclude) {
     let best = null;
-    for (const point of allPoints(sketch)) {
-      if (exclude?.includes(point.reference)) {
-        continue;
-      }
+    for (const point of allPoints(sketch).filter((item) => !exclude?.includes(item.reference))) {
       const gap = distance(point.uv, uv);
       if (gap <= radius && (!best || gap < best.gap)) {
         best = { reference: point.reference, uv: point.uv, gap };
@@ -887,85 +905,90 @@
   const isCurve = (sketch, reference) =>
     !isPointReference(reference) && kindOf(sketch, reference) !== "line";
 
+  const bothPoints = (selection) => selection.length === 2 && selection.every(isPointReference);
+  const twoCurvesOrLines = (selection) =>
+    selection.length === 2 && selection.every((reference) => !isPointReference(reference));
+
+  /// For each constraint button, the constraint it makes of the selection, or
+  /// an Error that says what to select instead.
+  const CONSTRAINT_RULES = {
+    coincident: (_sketch, kind, selection) =>
+      bothPoints(selection)
+        ? { kind, a: selection[0], b: selection[1] }
+        : fail("Select two points to make them coincident"),
+    horizontal: orientationRule,
+    vertical: orientationRule,
+    parallel: lineRule,
+    perpendicular: lineRule,
+    equal: (sketch, kind, selection) => {
+      if (twoCurvesOrLines(selection)) {
+        const kinds = selection.map((reference) => kindOf(sketch, reference));
+        if ((kinds[0] === "line") === (kinds[1] === "line")) {
+          return { kind, a: selection[0], b: selection[1] };
+        }
+      }
+      return fail("Select two lines, or two circles or arcs, to make them equal");
+    },
+    tangent: (sketch, kind, selection) =>
+      twoCurvesOrLines(selection) && selection.some((reference) => isCurve(sketch, reference))
+        ? { kind, a: selection[0], b: selection[1] }
+        : fail("Select a circle or arc and a line, circle or arc to make them tangent"),
+    point_on: (_sketch, kind, selection) => {
+      const [first, second] = selection;
+      const [point, curve] =
+        selection.length === 2 && isPointReference(first) ? [first, second] : [second, first];
+      if (
+        selection.length === 2 &&
+        isPointReference(point) &&
+        !isPointReference(curve) &&
+        curve !== entityIdOf(point)
+      ) {
+        return { kind, a: point, b: curve };
+      }
+      return fail("Select a point and a line, circle or arc to put it on");
+    },
+    symmetric: (sketch, kind, selection) => {
+      const points = selection.filter(isPointReference);
+      const lines = selection.filter((reference) => isLine(sketch, reference));
+      if (selection.length === 3 && points.length === 2 && lines.length === 1) {
+        return { kind, a: points[0], b: points[1], e: lines[0] };
+      }
+      return fail("Select two points and a line to make the points mirror images across it");
+    },
+    fix: (_sketch, kind, selection) => {
+      if (selection.length !== 1) {
+        return fail("Select one point or shape to fix");
+      }
+      return selection[0] === ORIGIN
+        ? fail("The origin is already fixed")
+        : { kind, e: selection[0] };
+    },
+  };
+
+  function orientationRule(sketch, kind, selection) {
+    if (selection.length === 1 && isLine(sketch, selection[0])) {
+      return { kind, e: selection[0] };
+    }
+    if (bothPoints(selection)) {
+      return { kind, a: selection[0], b: selection[1] };
+    }
+    return fail(
+      `Select a line, or two points, to make ${kind === "horizontal" ? "level" : "upright"}`,
+    );
+  }
+
+  function lineRule(sketch, kind, selection) {
+    if (selection.length === 2 && selection.every((reference) => isLine(sketch, reference))) {
+      return { kind, a: selection[0], b: selection[1] };
+    }
+    return fail(`Select two lines to make them ${kind}`);
+  }
+
   /// The constraint `kind` applied to the selected references, or an Error
   /// that says what to select instead.
   function constraintFor(sketch, kind, selection) {
-    const [first, second] = selection;
-    switch (kind) {
-      case "coincident":
-        if (selection.length === 2 && selection.every(isPointReference)) {
-          return { kind, a: first, b: second };
-        }
-        return fail("Select two points to make them coincident");
-      case "horizontal":
-      case "vertical":
-        if (selection.length === 1 && isLine(sketch, first)) {
-          return { kind, e: first };
-        }
-        if (selection.length === 2 && selection.every(isPointReference)) {
-          return { kind, a: first, b: second };
-        }
-        return fail(
-          `Select a line, or two points, to make ${kind === "horizontal" ? "level" : "upright"}`,
-        );
-      case "parallel":
-      case "perpendicular":
-        if (selection.length === 2 && selection.every((reference) => isLine(sketch, reference))) {
-          return { kind, a: first, b: second };
-        }
-        return fail(`Select two lines to make them ${kind}`);
-      case "equal":
-        if (
-          selection.length === 2 &&
-          selection.every((reference) => !isPointReference(reference))
-        ) {
-          const kinds = selection.map((reference) => kindOf(sketch, reference));
-          if (kinds[0] === "line" ? kinds[1] === "line" : kinds[1] !== "line") {
-            return { kind, a: first, b: second };
-          }
-        }
-        return fail("Select two lines, or two circles or arcs, to make them equal");
-      case "tangent":
-        if (
-          selection.length === 2 &&
-          selection.every((reference) => !isPointReference(reference)) &&
-          selection.some((reference) => isCurve(sketch, reference))
-        ) {
-          return { kind, a: first, b: second };
-        }
-        return fail("Select a circle or arc and a line, circle or arc to make them tangent");
-      case "point_on": {
-        const [point, curve] =
-          selection.length === 2 && isPointReference(first) ? [first, second] : [second, first];
-        if (
-          selection.length === 2 &&
-          isPointReference(point) &&
-          !isPointReference(curve) &&
-          curve !== entityIdOf(point)
-        ) {
-          return { kind, a: point, b: curve };
-        }
-        return fail("Select a point and a line, circle or arc to put it on");
-      }
-      case "symmetric": {
-        const points = selection.filter(isPointReference);
-        const lines = selection.filter((reference) => isLine(sketch, reference));
-        if (selection.length === 3 && points.length === 2 && lines.length === 1) {
-          return { kind, a: points[0], b: points[1], e: lines[0] };
-        }
-        return fail("Select two points and a line to make the points mirror images across it");
-      }
-      case "fix":
-        if (selection.length === 1 && first === ORIGIN) {
-          return fail("The origin is already fixed");
-        }
-        if (selection.length === 1) {
-          return { kind, e: first };
-        }
-        return fail("Select one point or shape to fix");
-      default:
-        return fail(`unknown constraint '${kind}'`);
-    }
+    const rule = Object.hasOwn(CONSTRAINT_RULES, kind) ? CONSTRAINT_RULES[kind] : null;
+    return rule ? rule(sketch, kind, selection) : fail(`unknown constraint '${kind}'`);
   }
 
   /// The constraints the button `kind` adds for the selection. Concentric and
@@ -998,92 +1021,108 @@
   /// that are both upright, or both level, are measured across: the gap
   /// between the edges. Any other two lines give their angle.
   function suggestDimension(sketch, selection, orientation = "aligned") {
-    const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    /// A distance along one axis from the lower of the two to the higher, so its value is positive.
-    const across = (kind, aRef, bRef, a, b) => {
-      const axis = kind === "distance_x" ? 0 : 1;
-      const [first, second] = a[axis] <= b[axis] ? [aRef, bRef] : [bRef, aRef];
-      return {
-        constraint: { kind, a: first, b: second, value: Math.abs(b[axis] - a[axis]) },
-        anchor: midpoint(a, b),
-      };
-    };
     if (selection.length === 1 && !isPointReference(selection[0])) {
-      const entity = sketch.entities.find((item) => item.id === selection[0]);
-      if (entity.kind === "line") {
-        return {
-          constraint: {
-            kind: "distance",
-            a: `${entity.id}.p0`,
-            b: `${entity.id}.p1`,
-            value: distance(entity.p0, entity.p1),
-          },
-          anchor: midpoint(entity.p0, entity.p1),
-        };
-      }
-      if (entity.kind === "circle") {
-        return {
-          constraint: { kind: "diameter", e: entity.id, value: entity.r * 2 },
-          anchor: entity.c,
-        };
-      }
-      return { constraint: { kind: "radius", e: entity.id, value: entity.r }, anchor: entity.c };
+      return entityDimension(sketch.entities.find((item) => item.id === selection[0]));
     }
-    if (selection.length === 2 && selection.every(isPointReference)) {
-      const [a, b] = selection.map((reference) => pointOf(sketch, reference));
-      if (orientation === "horizontal") {
-        return across("distance_x", selection[0], selection[1], a, b);
-      }
-      if (orientation === "vertical") {
-        return across("distance_y", selection[0], selection[1], a, b);
-      }
-      return {
-        constraint: { kind: "distance", a: selection[0], b: selection[1], value: distance(a, b) },
-        anchor: midpoint(a, b),
-      };
+    if (bothPoints(selection)) {
+      return pointsDimension(sketch, selection, orientation);
     }
     if (selection.length === 2 && selection.every((reference) => isLine(sketch, reference))) {
-      const [one, two] = selection.map((id) => sketch.entities.find((entity) => entity.id === id));
-      const d1 = [one.p1[0] - one.p0[0], one.p1[1] - one.p0[1]];
-      const d2 = [two.p1[0] - two.p0[0], two.p1[1] - two.p0[1]];
-      const upright = (d) => Math.abs(d[0]) < 1e-6 * Math.max(1, Math.abs(d[1]));
-      const level = (d) => Math.abs(d[1]) < 1e-6 * Math.max(1, Math.abs(d[0]));
-      if (upright(d1) && upright(d2)) {
-        return across("distance_x", `${one.id}.p0`, `${two.id}.p0`, one.p0, two.p0);
-      }
-      if (level(d1) && level(d2)) {
-        return across("distance_y", `${one.id}.p0`, `${two.id}.p0`, one.p0, two.p0);
-      }
-      // planegcs measures the angle counter-clockwise from the first line to the second.
-      const degrees =
-        (Math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1[0] * d2[0] + d1[1] * d2[1]) * 180) / Math.PI;
-      return {
-        constraint: { kind: "angle", a: one.id, b: two.id, value: degrees },
-        anchor: midpoint(one.p1, two.p1),
-      };
+      return linesDimension(selection.map((id) => sketch.entities.find((item) => item.id === id)));
     }
     return null;
   }
 
+  const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+  /// A distance along one axis from the lower of the two points to the higher,
+  /// so its value is positive. `references` name the points `at` holds.
+  function axisDistance(kind, references, at) {
+    const axis = kind === "distance_x" ? 0 : 1;
+    const [a, b] = at;
+    const [first, second] = a[axis] <= b[axis] ? references : [references[1], references[0]];
+    return {
+      constraint: { kind, a: first, b: second, value: Math.abs(b[axis] - a[axis]) },
+      anchor: midpoint(a, b),
+    };
+  }
+
+  /// A line's length, a circle's diameter or an arc's radius.
+  function entityDimension(entity) {
+    if (entity.kind === "line") {
+      return {
+        constraint: {
+          kind: "distance",
+          a: `${entity.id}.p0`,
+          b: `${entity.id}.p1`,
+          value: distance(entity.p0, entity.p1),
+        },
+        anchor: midpoint(entity.p0, entity.p1),
+      };
+    }
+    if (entity.kind === "circle") {
+      return {
+        constraint: { kind: "diameter", e: entity.id, value: entity.r * 2 },
+        anchor: entity.c,
+      };
+    }
+    return { constraint: { kind: "radius", e: entity.id, value: entity.r }, anchor: entity.c };
+  }
+
+  function pointsDimension(sketch, selection, orientation) {
+    const at = selection.map((reference) => pointOf(sketch, reference));
+    if (orientation === "horizontal") {
+      return axisDistance("distance_x", selection, at);
+    }
+    if (orientation === "vertical") {
+      return axisDistance("distance_y", selection, at);
+    }
+    return {
+      constraint: {
+        kind: "distance",
+        a: selection[0],
+        b: selection[1],
+        value: distance(at[0], at[1]),
+      },
+      anchor: midpoint(at[0], at[1]),
+    };
+  }
+
+  /// The gap between two upright or two level lines, or else their angle.
+  function linesDimension([one, two]) {
+    const d1 = [one.p1[0] - one.p0[0], one.p1[1] - one.p0[1]];
+    const d2 = [two.p1[0] - two.p0[0], two.p1[1] - two.p0[1]];
+    const upright = (d) => Math.abs(d[0]) < 1e-6 * Math.max(1, Math.abs(d[1]));
+    const level = (d) => Math.abs(d[1]) < 1e-6 * Math.max(1, Math.abs(d[0]));
+    const ends = [`${one.id}.p0`, `${two.id}.p0`];
+    if (upright(d1) && upright(d2)) {
+      return axisDistance("distance_x", ends, [one.p0, two.p0]);
+    }
+    if (level(d1) && level(d2)) {
+      return axisDistance("distance_y", ends, [one.p0, two.p0]);
+    }
+    // planegcs measures the angle counter-clockwise from the first line to the second.
+    const degrees =
+      (Math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1[0] * d2[0] + d1[1] * d2[1]) * 180) / Math.PI;
+    return {
+      constraint: { kind: "angle", a: one.id, b: two.id, value: degrees },
+      anchor: midpoint(one.p1, two.p1),
+    };
+  }
+
+  /// The references a dimension constraint measures, for suggestDimension.
+  function dimensionReferences(constraint) {
+    if (["distance", "distance_x", "distance_y", "angle"].includes(constraint.kind)) {
+      return [constraint.a, constraint.b];
+    }
+    return constraint.e ? [constraint.e] : [];
+  }
+
   /// Where a dimension constraint's label sits, in [u, v]. Null for constraints without one.
   function dimensionAnchor(sketch, constraint) {
-    const suggestion = suggestDimension(
-      sketch,
-      constraint.kind === "distance" ||
-        constraint.kind === "distance_x" ||
-        constraint.kind === "distance_y"
-        ? [constraint.a, constraint.b]
-        : constraint.kind === "angle"
-          ? [constraint.a, constraint.b]
-          : constraint.e
-            ? [constraint.e]
-            : [],
-    );
-    if (!suggestion) {
-      return null;
-    }
+    const suggestion = suggestDimension(sketch, dimensionReferences(constraint));
     // A distance between a line's own two ends is drawn on the line.
-    return suggestion.anchor;
+    return suggestion ? suggestion.anchor : null;
   }
 
   /// A point on `reference` to hang a glyph on: a point is itself, a line is its
@@ -1091,7 +1130,7 @@
   function referenceAnchor(sketch, reference) {
     if (
       reference === ORIGIN ||
-      !(reference.includes(".") || sketch.entities.some((entity) => entity.id === reference))
+      !(reference.includes(".") || sketch.entities.some((item) => item.id === reference))
     ) {
       return [0, 0];
     }

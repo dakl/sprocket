@@ -104,14 +104,14 @@ test("dragging the extrude arrow sets the distance, and Enter applies what the d
   expect((await handle(page)).box).toBe(`${dragged} mm`);
   // The drag moved the arrow, not the camera.
   const cameraAfter = await page.evaluate(() => globalThis.__tcad.camera);
-  cameraAfter.position.forEach((value, axis) =>
-    expect(value).toBeCloseTo(cameraBefore.position[axis], 6),
-  );
+  for (const [axis, value] of cameraAfter.position.entries()) {
+    expect(value).toBeCloseTo(cameraBefore.position[axis], 6);
+  }
 
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => globalThis.__tcad.timeline.length === 3, null, SLOW);
   await settled(page);
-  const pushed = (await rpc(request, "get_document")).features[2];
+  const pushed = (await rpc(request, "get_document")).features.at(2);
   expect(pushed.type).toBe("extrude_face");
   expect(pushed.distance).toBe(dragged);
   expect((await rpc(request, "measure")).volume).toBeCloseTo(40 * 30 * (10 + dragged), 2);
@@ -164,7 +164,7 @@ test("the camera orbits while extrude is open, and a click on another face moves
 
   // A click picks the side wall: the extrude follows it and keeps its distance.
   const side = await page.evaluate(() => {
-    for (let face = 0; face < globalThis.__tcad.mesh.faces; face++) {
+    for (let face = 0; face < globalThis.__tcad.mesh.faces; face += 1) {
       const point = globalThis.__tcad.screenPointOf({ face });
       if (point.visible && face !== globalThis.__tcad.selection.face) {
         return { face, ...point };
@@ -211,10 +211,7 @@ test("F with nothing selected picks an edge; its arrow drives the radius field, 
   const { edges } = await rpc(request, "describe_geometry");
   const second = await page.evaluate(
     ([candidates, first]) => {
-      for (const index of candidates) {
-        if (index === first) {
-          continue;
-        }
+      for (const index of candidates.filter((candidate) => candidate !== first)) {
         const point = globalThis.__tcad.screenPointOf({ edge: index });
         if (point?.visible) {
           return { edge: index, x: point.x, y: point.y };

@@ -40,7 +40,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     const used = new Set(kept.map((feature) => feature.id));
     let number = kept.length + 1;
     while (used.has(`f${number}`)) {
-      number++;
+      number += 1;
     }
     return `f${number}`;
   }
@@ -64,7 +64,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const NOT_SOLIDS = ["sketch", "plane", "axis", "point"];
 
   function lastSolidId(features) {
-    for (let index = features.length - 1; index >= 0; index--) {
+    for (let index = features.length - 1; index >= 0; index -= 1) {
       if (!NOT_SOLIDS.includes(features[index].type)) {
         return features[index].id;
       }
@@ -190,7 +190,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
         ? message.profiles.map((profile) => profile.sketch)
         : [message.profile];
       for (const id of named) {
-        if (!kept.some((feature) => feature.id === id && feature.type === "sketch")) {
+        if (!kept.some((other) => other.id === id && other.type === "sketch")) {
           fail(`unknown sketch id '${id}'`);
         }
       }

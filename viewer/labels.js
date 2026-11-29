@@ -22,80 +22,19 @@
   /// [{id, x, y, width, height, anchorX, anchorY}] in the same order, with x
   /// and y the label's top-left corner.
   function layoutLabels(anchors, view) {
-    const centreX = view.left + view.width / 2;
-    const centreY = view.top + view.height / 2;
-    const boxes = anchors.map((anchor, index) => {
-      let dx = anchor.x - centreX;
-      let dy = anchor.y - centreY;
-      const length = Math.hypot(dx, dy);
-      if (length < 1) {
-        // An anchor on the centre has no direction of its own: spread such
-        // anchors round the circle so they do not start on top of each other.
-        const angle = -Math.PI / 4 + index * 2.4;
-        dx = Math.cos(angle);
-        dy = Math.sin(angle);
-      } else {
-        dx /= length;
-        dy /= length;
+    const boxes = anchors.map((anchor, index) => startBox(anchor, index, view));
+    for (const box of boxes) {
+      clampBox(box);
+    }
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const moved = pushRound(boxes);
+      for (const box of boxes) {
+        clampBox(box);
       }
-      return {
-        id: anchor.id,
-        width: anchor.width,
-        height: anchor.height,
-        anchorX: anchor.x,
-        anchorY: anchor.y,
-        cx: anchor.x + dx * LEADER,
-        cy: anchor.y + dy * LEADER,
-        // The range the label's centre may take and stay inside the view.
-        minX: view.left + MARGIN + anchor.width / 2,
-        maxX: view.left + view.width - MARGIN - anchor.width / 2,
-        minY: view.top + MARGIN + anchor.height / 2,
-        maxY: view.top + view.height - MARGIN - anchor.height / 2,
-      };
-    });
-    const clampBox = (box) => {
-      box.cx = clamp(box.cx, box.minX, box.maxX);
-      box.cy = clamp(box.cy, box.minY, box.maxY);
-    };
-    boxes.forEach(clampBox);
-
-    for (let round = 0; round < ROUNDS; round++) {
-      let moved = false;
-      for (let i = 0; i < boxes.length; i++) {
-        for (let j = i + 1; j < boxes.length; j++) {
-          const a = boxes[i];
-          const b = boxes[j];
-          const overlapX = (a.width + b.width) / 2 + GAP - Math.abs(a.cx - b.cx);
-          const overlapY = (a.height + b.height) / 2 + GAP - Math.abs(a.cy - b.cy);
-          if (overlapX <= 0 || overlapY <= 0) {
-            continue;
-          }
-          moved = true;
-          // Push apart along the axis that needs the shorter move, unless a
-          // sideways push would leave the view: then up and down. A tie (two
-          // labels at one point) goes by index, so it is the same every frame.
-          const signX = a.cx < b.cx ? -1 : 1;
-          const fitsX =
-            a.cx + (signX * overlapX) / 2 >= a.minX &&
-            a.cx + (signX * overlapX) / 2 <= a.maxX &&
-            b.cx - (signX * overlapX) / 2 >= b.minX &&
-            b.cx - (signX * overlapX) / 2 <= b.maxX;
-          if (overlapY <= overlapX || !fitsX) {
-            const sign = a.cy < b.cy || (a.cy === b.cy && i < j) ? -1 : 1;
-            a.cy += (sign * overlapY) / 2;
-            b.cy -= (sign * overlapY) / 2;
-          } else {
-            a.cx += (signX * overlapX) / 2;
-            b.cx -= (signX * overlapX) / 2;
-          }
-        }
-      }
-      boxes.forEach(clampBox);
       if (!moved) {
         break;
       }
     }
-
     return boxes.map((box) => ({
       id: box.id,
       x: box.cx - box.width / 2,
@@ -105,6 +44,83 @@
       anchorX: box.anchorX,
       anchorY: box.anchorY,
     }));
+  }
+
+  /// A label one leader length out from its anchor, away from the view's centre.
+  function startBox(anchor, index, view) {
+    let dx = anchor.x - (view.left + view.width / 2);
+    let dy = anchor.y - (view.top + view.height / 2);
+    const length = Math.hypot(dx, dy);
+    if (length < 1) {
+      // An anchor on the centre has no direction of its own: spread such
+      // anchors round the circle so they do not start on top of each other.
+      const angle = -Math.PI / 4 + index * 2.4;
+      dx = Math.cos(angle);
+      dy = Math.sin(angle);
+    } else {
+      dx /= length;
+      dy /= length;
+    }
+    return {
+      id: anchor.id,
+      width: anchor.width,
+      height: anchor.height,
+      anchorX: anchor.x,
+      anchorY: anchor.y,
+      cx: anchor.x + dx * LEADER,
+      cy: anchor.y + dy * LEADER,
+      // The range the label's centre may take and stay inside the view.
+      minX: view.left + MARGIN + anchor.width / 2,
+      maxX: view.left + view.width - MARGIN - anchor.width / 2,
+      minY: view.top + MARGIN + anchor.height / 2,
+      maxY: view.top + view.height - MARGIN - anchor.height / 2,
+    };
+  }
+
+  function clampBox(box) {
+    box.cx = clamp(box.cx, box.minX, box.maxX);
+    box.cy = clamp(box.cy, box.minY, box.maxY);
+  }
+
+  /// One round of pushing every overlapping pair apart. True if any moved.
+  function pushRound(boxes) {
+    let moved = false;
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        moved = pushApart(boxes[i], boxes[j]) || moved;
+      }
+    }
+    return moved;
+  }
+
+  /// Moves `a` and `b` apart if they overlap, `a` being the earlier label.
+  /// True if they did.
+  function pushApart(a, b) {
+    const overlapX = (a.width + b.width) / 2 + GAP - Math.abs(a.cx - b.cx);
+    const overlapY = (a.height + b.height) / 2 + GAP - Math.abs(a.cy - b.cy);
+    if (overlapX <= 0 || overlapY <= 0) {
+      return false;
+    }
+    // Push apart along the axis that needs the shorter move, unless a
+    // sideways push would leave the view: then up and down. A tie (two
+    // labels at one point) sends the earlier one up, so it is the same
+    // every frame.
+    const signX = a.cx < b.cx ? -1 : 1;
+    const shiftX = (signX * overlapX) / 2;
+    const fitsX =
+      a.cx + shiftX >= a.minX &&
+      a.cx + shiftX <= a.maxX &&
+      b.cx - shiftX >= b.minX &&
+      b.cx - shiftX <= b.maxX;
+    if (overlapY <= overlapX || !fitsX) {
+      const shiftY = ((a.cy <= b.cy ? -1 : 1) * overlapY) / 2;
+      a.cy += shiftY;
+      b.cy -= shiftY;
+    } else {
+      a.cx += shiftX;
+      b.cx -= shiftX;
+    }
+    return true;
   }
 
   /// The point on a label's edge nearest its anchor, where the leader line ends.

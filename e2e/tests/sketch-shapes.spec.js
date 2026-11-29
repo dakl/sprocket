@@ -38,7 +38,7 @@ async function finish(page, request) {
   await page.waitForFunction(
     () => !globalThis.__tcad.sketch.active && globalThis.__tcad.timeline.length === 1,
   );
-  const saved = (await rpc(request, "get_document")).features[0];
+  const [saved] = (await rpc(request, "get_document")).features;
   return (await rpc(request, "get_profiles", { feature: saved.id })).profiles;
 }
 

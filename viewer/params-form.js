@@ -39,26 +39,31 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
     const required = new Set(schema.required || []);
     const fields = [];
     for (const [name, property] of Object.entries(schema.properties || {})) {
-      if (HIDDEN.has(name)) {
-        continue;
+      const kind = shownKind(name, property, required.has(name), feature);
+      if (kind !== null) {
+        fields.push({
+          name,
+          kind,
+          required: required.has(name),
+          description: property.description || "",
+          options: property.enum || null,
+          value: feature[name],
+        });
       }
-      const kind = kindOf(property);
-      if (kind === null) {
-        continue;
-      }
-      if (kind === "json" && !required.has(name) && !(name in feature)) {
-        continue;
-      }
-      fields.push({
-        name,
-        kind,
-        required: required.has(name),
-        description: property.description || "",
-        options: property.enum || null,
-        value: feature[name],
-      });
     }
     return fields;
+  }
+
+  /// The kind of field to show for one property, or null to leave it out.
+  function shownKind(name, property, required, feature) {
+    if (HIDDEN.has(name)) {
+      return null;
+    }
+    const kind = kindOf(property);
+    if (kind === "json" && !required && !(name in feature)) {
+      return null;
+    }
+    return kind;
   }
 
   /// The text a field starts with.
@@ -83,45 +88,51 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
       return field.required ? { error: `${field.name} is required` } : { remove: true };
     }
     if (field.kind === "number") {
-      if (trimmed.startsWith("=")) {
-        return { value: trimmed };
-      }
-      const number = Number(trimmed);
-      return Number.isFinite(number)
-        ? { value: number }
-        : { error: `${field.name} must be a number` };
+      return parseNumber(field, trimmed);
     }
     if (field.kind === "checkbox") {
       return { value: text === "true" };
     }
     if (field.kind === "json") {
-      try {
-        return { value: JSON.parse(trimmed) };
-      } catch {
-        // A bare word such as Z or XY is the common case for an axis or a
-        // plane, and nobody should have to type the quotes.
-        if (PARAMS_FORM_WORD.test(trimmed)) {
-          return { value: trimmed };
-        }
-        return { error: `${field.name} is not valid JSON` };
-      }
+      return parseJson(field, trimmed);
     }
     return { value: trimmed };
+  }
+
+  function parseNumber(field, trimmed) {
+    if (trimmed.startsWith("=")) {
+      return { value: trimmed };
+    }
+    const number = Number(trimmed);
+    return Number.isFinite(number)
+      ? { value: number }
+      : { error: `${field.name} must be a number` };
+  }
+
+  function parseJson(field, trimmed) {
+    try {
+      return { value: JSON.parse(trimmed) };
+    } catch {
+      // A bare word such as Z or XY is the common case for an axis or a
+      // plane, and nobody should have to type the quotes.
+      if (PARAMS_FORM_WORD.test(trimmed)) {
+        return { value: trimmed };
+      }
+      return { error: `${field.name} is not valid JSON` };
+    }
   }
 
   /// A copy of `feature` with one field changed. Returns {feature} or {error}.
   function applyField(feature, field, text) {
     const parsed = parseField(field, text);
-    if (parsed.error) {
+    if ("error" in parsed) {
       return { error: parsed.error };
     }
-    const next = { ...feature };
-    if (parsed.remove) {
-      delete next[field.name];
-    } else {
-      next[field.name] = parsed.value;
+    if ("remove" in parsed) {
+      const { [field.name]: _removed, ...rest } = feature;
+      return { feature: rest };
     }
-    return { feature: next };
+    return { feature: { ...feature, [field.name]: parsed.value } };
   }
 
   /// Draws the form into `container`. `onCommit(feature)` is called with the
@@ -130,19 +141,7 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   function render(container, { schema, feature, onCommit, onClose }) {
     const doc = container.ownerDocument;
     container.innerHTML = "";
-
-    const header = doc.createElement("div");
-    header.className = "properties-header";
-    const title = doc.createElement("span");
-    title.textContent = `${feature.id} · ${feature.type}`;
-    const close = doc.createElement("button");
-    close.textContent = "×";
-    close.title = "Close";
-    close.className = "properties-close";
-    close.addEventListener("click", onClose);
-    header.append(title, close);
-    container.appendChild(header);
-
+    container.appendChild(header(doc, feature, onClose));
     if (schema.description) {
       const description = doc.createElement("div");
       description.className = "properties-description";
@@ -162,34 +161,7 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
       name.textContent = field.name;
       row.appendChild(name);
 
-      let input;
-      if (field.kind === "select") {
-        input = doc.createElement("select");
-        for (const option of field.options) {
-          const item = doc.createElement("option");
-          item.value = item.textContent = String(option);
-          input.appendChild(item);
-        }
-        input.value = String(field.value);
-      } else if (field.kind === "checkbox") {
-        input = doc.createElement("input");
-        input.type = "checkbox";
-        input.checked = Boolean(field.value);
-      } else if (field.kind === "json") {
-        input = doc.createElement("textarea");
-        input.rows = 3;
-        input.spellcheck = false;
-        input.value = textOf(field);
-      } else {
-        input = doc.createElement("input");
-        input.type = "text";
-        input.autocomplete = "off";
-        input.spellcheck = false;
-        input.value = textOf(field);
-      }
-      input.name = field.name;
-      input.dataset.testid = `field-${field.name}`;
-
+      const input = inputFor(doc, field);
       input.addEventListener("change", () => {
         const text = field.kind === "checkbox" ? String(input.checked) : input.value;
         const result = applyField(feature, field, text);
@@ -207,6 +179,54 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
       container.appendChild(row);
     }
     container.appendChild(errorEl);
+  }
+
+  /// The form's title row: the feature's id and type, and a close button.
+  function header(doc, feature, onClose) {
+    const row = doc.createElement("div");
+    row.className = "properties-header";
+    const title = doc.createElement("span");
+    title.textContent = `${feature.id} · ${feature.type}`;
+    const close = doc.createElement("button");
+    close.textContent = "×";
+    close.title = "Close";
+    close.className = "properties-close";
+    close.addEventListener("click", onClose);
+    row.append(title, close);
+    return row;
+  }
+
+  /// The input element for one field, filled with its current value.
+  function inputFor(doc, field) {
+    let input;
+    if (field.kind === "select") {
+      input = doc.createElement("select");
+      for (const option of field.options) {
+        const item = doc.createElement("option");
+        item.value = String(option);
+        item.textContent = String(option);
+        input.appendChild(item);
+      }
+      input.value = String(field.value);
+    } else if (field.kind === "checkbox") {
+      input = doc.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(field.value);
+    } else if (field.kind === "json") {
+      input = doc.createElement("textarea");
+      input.rows = 3;
+      input.spellcheck = false;
+      input.value = textOf(field);
+    } else {
+      input = doc.createElement("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.value = textOf(field);
+    }
+    input.name = field.name;
+    input.dataset.testid = `field-${field.name}`;
+    return input;
   }
 
   const api = { fieldsFor, parseField, applyField, textOf, render };

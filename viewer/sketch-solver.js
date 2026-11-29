@@ -67,32 +67,39 @@
       primitives.push({ id, type: "line", p1_id: ORIGIN, p2_id: `${id}_end` });
     }
     for (const entity of sketch.entities) {
-      const at = (name) => `${entity.id}.${name}`;
-      if (entity.kind === "line") {
-        primitives.push({ id: entity.id, type: "line", p1_id: at("p0"), p2_id: at("p1") });
-      } else if (entity.kind === "circle") {
-        primitives.push({ id: entity.id, type: "circle", c_id: at("c"), radius: entity.r });
-      } else {
-        // planegcs runs an arc counter-clockwise from start to end and wants
-        // end_angle above start_angle.
-        let end = entity.a1;
-        while (end <= entity.a0) {
-          end += TWO_PI;
-        }
-        primitives.push({
-          id: entity.id,
-          type: "arc",
-          c_id: at("c"),
-          radius: entity.r,
-          start_angle: entity.a0,
-          end_angle: end,
-          start_id: at("p0"),
-          end_id: at("p1"),
-        });
-        primitives.push({ id: `${entity.id}#rules`, type: "arc_rules", a_id: entity.id });
-      }
+      primitives.push(...curvePrimitives(entity));
     }
     return primitives;
+  }
+
+  /// The planegcs primitives for one entity's curve, after its points.
+  function curvePrimitives(entity) {
+    const at = (name) => `${entity.id}.${name}`;
+    if (entity.kind === "line") {
+      return [{ id: entity.id, type: "line", p1_id: at("p0"), p2_id: at("p1") }];
+    }
+    if (entity.kind === "circle") {
+      return [{ id: entity.id, type: "circle", c_id: at("c"), radius: entity.r }];
+    }
+    // planegcs runs an arc counter-clockwise from start to end and wants
+    // end_angle above start_angle.
+    let end = entity.a1;
+    while (end <= entity.a0) {
+      end += TWO_PI;
+    }
+    return [
+      {
+        id: entity.id,
+        type: "arc",
+        c_id: at("c"),
+        radius: entity.r,
+        start_angle: entity.a0,
+        end_angle: end,
+        start_id: at("p0"),
+        end_id: at("p1"),
+      },
+      { id: `${entity.id}#rules`, type: "arc_rules", a_id: entity.id },
+    ];
   }
 
   /// A curve reference is an entity id. `kinds` maps the pair of kinds a
@@ -135,132 +142,117 @@
     return entity;
   }
 
-  /// planegcs constraint(s) for one document constraint.
-  function constraintFor(sketch, constraint) {
-    const { kind } = constraint;
-    switch (kind) {
-      case "coincident":
-        return [{ type: "p2p_coincident", p1_id: constraint.a, p2_id: constraint.b }];
-      case "point_on": {
-        if (AXES[constraint.b]) {
-          return [{ type: "point_on_line_pl", p_id: constraint.a, l_id: constraint.b }];
-        }
-        const curve = requireKind(sketch, constraint.b, "line", "circle", "arc");
-        const field = { line: "l_id", circle: "c_id", arc: "a_id" }[curve.kind];
-        return [
-          {
-            type: curve.kind === "line" ? "point_on_line_pl" : `point_on_${curve.kind}`,
-            p_id: constraint.a,
-            [field]: curve.id,
-          },
-        ];
-      }
-      case "horizontal":
-      case "vertical": {
-        if (constraint.e) {
-          requireKind(sketch, constraint.e, "line");
-          return [{ type: `${kind}_l`, l_id: constraint.e }];
-        }
-        return [{ type: `${kind}_pp`, p1_id: constraint.a, p2_id: constraint.b }];
-      }
-      case "parallel":
-        requireKind(sketch, constraint.a, "line");
-        requireKind(sketch, constraint.b, "line");
-        return [{ type: "parallel", l1_id: constraint.a, l2_id: constraint.b }];
-      case "perpendicular":
-        requireKind(sketch, constraint.a, "line");
-        requireKind(sketch, constraint.b, "line");
-        return [{ type: "perpendicular_ll", l1_id: constraint.a, l2_id: constraint.b }];
-      case "tangent":
-        return [curvePair(sketch, constraint, TANGENT)];
-      case "equal":
-        return [curvePair(sketch, constraint, EQUAL)];
-      case "fix": {
-        // A point is fixed where it is. A whole entity fixes all its points.
-        const references = constraint.e.includes(".")
-          ? [constraint.e]
-          : POINTS[entityById(sketch, constraint.e).kind].map((name) => `${constraint.e}.${name}`);
-        const pins = references.flatMap((reference) => {
-          const [x, y] = pointOf(sketch, reference);
-          return [
-            { type: "coordinate_x", p_id: reference, x },
-            { type: "coordinate_y", p_id: reference, y },
-          ];
-        });
-        // Fixing a whole circle holds its size too, as Fusion does. An arc's
-        // size follows from its three fixed points.
-        const whole = constraint.e.includes(".") ? null : entityById(sketch, constraint.e);
-        if (whole && whole.kind === "circle") {
-          pins.push({ type: "circle_radius", c_id: whole.id, radius: whole.r });
-        }
-        return pins;
-      }
-      case "symmetric":
-        requireKind(sketch, constraint.e, "line");
-        return [
-          {
-            type: "p2p_symmetric_ppl",
-            p1_id: constraint.a,
-            p2_id: constraint.b,
-            l_id: constraint.e,
-          },
-        ];
-      case "distance":
-        return [
-          {
-            type: "p2p_distance",
-            p1_id: constraint.a,
-            p2_id: constraint.b,
-            distance: constraint.value,
-          },
-        ];
-      case "distance_x":
-      case "distance_y": {
-        // b's u (or v) minus a's, which planegcs states as param2 - param1 = difference.
-        const prop = kind === "distance_x" ? "x" : "y";
-        return [
-          {
-            type: "difference",
-            param1: { o_id: constraint.a, prop },
-            param2: { o_id: constraint.b, prop },
-            difference: constraint.value,
-          },
-        ];
-      }
-      case "radius": {
-        const entity = requireKind(sketch, constraint.e, "circle", "arc");
-        return [
-          {
-            type: `${entity.kind}_radius`,
-            [entity.kind === "circle" ? "c_id" : "a_id"]: entity.id,
-            radius: constraint.value,
-          },
-        ];
-      }
-      case "diameter": {
-        const entity = requireKind(sketch, constraint.e, "circle", "arc");
-        return [
-          {
-            type: `${entity.kind}_diameter`,
-            [entity.kind === "circle" ? "c_id" : "a_id"]: entity.id,
-            diameter: constraint.value,
-          },
-        ];
-      }
-      case "angle":
-        requireKind(sketch, constraint.a, "line");
-        requireKind(sketch, constraint.b, "line");
-        return [
-          {
-            type: "l2l_angle_ll",
-            l1_id: constraint.a,
-            l2_id: constraint.b,
-            angle: (constraint.value * Math.PI) / 180,
-          },
-        ];
-      default:
-        return fail(`unknown constraint kind '${kind}'`);
+  function bothLines(sketch, constraint) {
+    requireKind(sketch, constraint.a, "line");
+    requireKind(sketch, constraint.b, "line");
+  }
+
+  function pointOn(sketch, constraint) {
+    if (AXES[constraint.b]) {
+      return [{ type: "point_on_line_pl", p_id: constraint.a, l_id: constraint.b }];
     }
+    const curve = requireKind(sketch, constraint.b, "line", "circle", "arc");
+    const field = { line: "l_id", circle: "c_id", arc: "a_id" }[curve.kind];
+    return [
+      {
+        type: curve.kind === "line" ? "point_on_line_pl" : `point_on_${curve.kind}`,
+        p_id: constraint.a,
+        [field]: curve.id,
+      },
+    ];
+  }
+
+  function orientation(sketch, constraint) {
+    if (constraint.e) {
+      requireKind(sketch, constraint.e, "line");
+      return [{ type: `${constraint.kind}_l`, l_id: constraint.e }];
+    }
+    return [{ type: `${constraint.kind}_pp`, p1_id: constraint.a, p2_id: constraint.b }];
+  }
+
+  /// A point is fixed where it is. A whole entity fixes all its points.
+  function fix(sketch, constraint) {
+    const references = constraint.e.includes(".")
+      ? [constraint.e]
+      : POINTS[entityById(sketch, constraint.e).kind].map((name) => `${constraint.e}.${name}`);
+    const pins = references.flatMap((reference) => {
+      const [x, y] = pointOf(sketch, reference);
+      return [
+        { type: "coordinate_x", p_id: reference, x },
+        { type: "coordinate_y", p_id: reference, y },
+      ];
+    });
+    // Fixing a whole circle holds its size too, as Fusion does. An arc's
+    // size follows from its three fixed points.
+    const whole = constraint.e.includes(".") ? null : entityById(sketch, constraint.e);
+    if (whole && whole.kind === "circle") {
+      pins.push({ type: "circle_radius", c_id: whole.id, radius: whole.r });
+    }
+    return pins;
+  }
+
+  /// b's u (or v) minus a's, which planegcs states as param2 - param1 = difference.
+  function distanceAlong(_sketch, constraint) {
+    const prop = constraint.kind === "distance_x" ? "x" : "y";
+    return [
+      {
+        type: "difference",
+        param1: { o_id: constraint.a, prop },
+        param2: { o_id: constraint.b, prop },
+        difference: constraint.value,
+      },
+    ];
+  }
+
+  /// Radius or diameter of a circle or an arc.
+  function size(sketch, constraint) {
+    const entity = requireKind(sketch, constraint.e, "circle", "arc");
+    return [
+      {
+        type: `${entity.kind}_${constraint.kind}`,
+        [entity.kind === "circle" ? "c_id" : "a_id"]: entity.id,
+        [constraint.kind]: constraint.value,
+      },
+    ];
+  }
+
+  /// planegcs constraint(s) for one document constraint, by kind.
+  const CONSTRAINT_FOR = {
+    coincident: (_sketch, c) => [{ type: "p2p_coincident", p1_id: c.a, p2_id: c.b }],
+    point_on: pointOn,
+    horizontal: orientation,
+    vertical: orientation,
+    parallel: (sketch, c) => {
+      bothLines(sketch, c);
+      return [{ type: "parallel", l1_id: c.a, l2_id: c.b }];
+    },
+    perpendicular: (sketch, c) => {
+      bothLines(sketch, c);
+      return [{ type: "perpendicular_ll", l1_id: c.a, l2_id: c.b }];
+    },
+    tangent: (sketch, c) => [curvePair(sketch, c, TANGENT)],
+    equal: (sketch, c) => [curvePair(sketch, c, EQUAL)],
+    fix,
+    symmetric: (sketch, c) => {
+      requireKind(sketch, c.e, "line");
+      return [{ type: "p2p_symmetric_ppl", p1_id: c.a, p2_id: c.b, l_id: c.e }];
+    },
+    distance: (_sketch, c) => [{ type: "p2p_distance", p1_id: c.a, p2_id: c.b, distance: c.value }],
+    distance_x: distanceAlong,
+    distance_y: distanceAlong,
+    radius: size,
+    diameter: size,
+    angle: (sketch, c) => {
+      bothLines(sketch, c);
+      return [{ type: "l2l_angle_ll", l1_id: c.a, l2_id: c.b, angle: (c.value * Math.PI) / 180 }];
+    },
+  };
+
+  function constraintFor(sketch, constraint) {
+    const build = Object.hasOwn(CONSTRAINT_FOR, constraint.kind)
+      ? CONSTRAINT_FOR[constraint.kind]
+      : null;
+    return build ? build(sketch, constraint) : fail(`unknown constraint kind '${constraint.kind}'`);
   }
 
   /// A projected reference is locked where its source put it: each of its points
@@ -292,20 +284,17 @@
   function load(gcs, sketch, extra, pinned) {
     gcs.clear_data();
     const owner = {};
-    const constraints = [];
-    sketch.constraints.forEach((constraint, index) => {
-      constraintFor(sketch, constraint).forEach((planegcs, part) => {
-        const id = `#${index}.${part}`;
-        owner[id] = index;
-        constraints.push({ id, ...planegcs });
-      });
-    });
-    lockReferences(sketch).forEach((planegcs, index) =>
-      constraints.push({ id: `#lock${index}`, ...planegcs }),
-    );
-    (extra || []).forEach((planegcs, index) =>
-      constraints.push({ id: `probe${index}`, ...planegcs }),
-    );
+    const constraints = [
+      ...sketch.constraints.flatMap((constraint, index) =>
+        constraintFor(sketch, constraint).map((planegcs, part) => {
+          const id = `#${index}.${part}`;
+          owner[id] = index;
+          return { id, ...planegcs };
+        }),
+      ),
+      ...lockReferences(sketch).map((planegcs, index) => ({ id: `#lock${index}`, ...planegcs })),
+      ...(extra || []).map((planegcs, index) => ({ id: `probe${index}`, ...planegcs })),
+    ];
     const primitives = primitivesFor(sketch);
     for (const primitive of primitives) {
       if (primitive.type === "point" && pinned && pinned.includes(primitive.id)) {
@@ -357,7 +346,7 @@
     const moved = JSON.parse(JSON.stringify(sketch));
     const [id, name] = drag.ref.split(".");
     const entity = entityById(moved, id);
-    const delta = drag.delta;
+    const { delta } = drag;
     const shift = (uv) => [uv[0] + delta[0], uv[1] + delta[1]];
     let held;
     if (name === undefined) {
@@ -394,24 +383,28 @@
     // holding it makes the sketch unsolvable, the point was dragged somewhere a
     // dimension forbids, so fall back to the nearest solution with it free.
     for (const pinned of drag ? [drag.held, null] : [null]) {
-      const owner = load(gcs, start, null, pinned);
-      const status = gcs.solve();
-      const conflicting = named(gcs.get_gcs_conflicting_constraints(), owner);
-      const redundant = named(gcs.get_gcs_redundant_constraints(), owner);
-      if (SOLVED.includes(status) && conflicting.length === 0) {
-        gcs.apply_solution();
-        return {
-          ok: true,
-          sketch: readBack(gcs, start),
-          dof: gcs.gcs.dof(),
-          conflicting,
-          redundant,
-        };
+      const result = solveOnce(gcs, start, pinned);
+      if (result.ok) {
+        return result;
       }
       if (!pinned) {
-        return { ok: false, sketch, dof: null, conflicting, redundant };
+        return { ...result, sketch };
       }
     }
+  }
+
+  /// One solve of `start` with the `pinned` points held. The input sketch
+  /// comes back when it fails.
+  function solveOnce(gcs, start, pinned) {
+    const owner = load(gcs, start, null, pinned);
+    const status = gcs.solve();
+    const conflicting = named(gcs.get_gcs_conflicting_constraints(), owner);
+    const redundant = named(gcs.get_gcs_redundant_constraints(), owner);
+    if (!SOLVED.includes(status) || conflicting.length > 0) {
+      return { ok: false, sketch: start, dof: null, conflicting, redundant };
+    }
+    gcs.apply_solution();
+    return { ok: true, sketch: readBack(gcs, start), dof: gcs.gcs.dof(), conflicting, redundant };
   }
 
   /// Which entities are fully constrained: nothing about them can still move.

@@ -57,7 +57,7 @@ test("Trim removes the piece of a line between two crossings, and Extend runs a 
   expect(right.p0[0]).toBeCloseTo(10, 4);
   expect(right.p1[0]).toBeCloseTo(30, 4);
   // Each cut end stays on the line that cut it.
-  const constraints = (await sketchState(page)).constraints;
+  const { constraints } = await sketchState(page);
   expect(
     constraints
       .filter((item) => item.kind === "point_on")
@@ -121,7 +121,7 @@ test("Offset moves a rectangle out by a typed distance, and the copy is saved wi
   await page.waitForFunction(
     () => !globalThis.__tcad.sketch.active && globalThis.__tcad.timeline.length === 1,
   );
-  const saved = (await rpc(request, "get_document")).features[0];
+  const [saved] = (await rpc(request, "get_document")).features;
   expect(saved.entities).toHaveLength(8);
   // The offset ring is a region of its own: the engine finds two nested outlines.
   expect(

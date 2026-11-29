@@ -73,8 +73,8 @@ const COLOUR_HASH = /^#/;
   /// colour on screen, used when there is no own entry and no new colour.
   function withFaceAppearance(appearances, info, change, shown) {
     const ownIndices = info.entries
-      .filter((entry) => entry.faces === 1)
-      .map((entry) => entry.index);
+      .filter((item) => item.faces === 1)
+      .map((item) => item.index);
     const own = ownIndices.length > 0 ? appearances[ownIndices.at(-1)] : null;
     const color = normaliseHex(change.color) || own?.color || normaliseHex(shown);
     const material = "material" in change ? change.material : own?.material;

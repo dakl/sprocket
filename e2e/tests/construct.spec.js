@@ -138,7 +138,7 @@ test("Offset plane from a picked face starts on that face and follows it", async
     SLOW,
   );
   await commit(page, 3);
-  const plane = (await features(request))[2];
+  const plane = (await features(request)).at(2);
   expect(plane.plane.feature).toBe("f2");
   expect(plane.plane.face.select).toBeDefined();
   expect((await page.evaluate(() => globalThis.__tcad.constructs))[0].info.origin[2]).toBeCloseTo(
@@ -177,7 +177,7 @@ test("Axis names a round face's axis, and a circular pattern can use it by name"
   await page.locator("#tool-axis").click();
   await previewReady(page);
   await commit(page, 5);
-  const axis = (await features(request))[4];
+  const axis = (await features(request)).at(4);
   expect(axis).toMatchObject({ id: "f5", type: "axis" });
   expect(axis.axis.base).toBe("f2");
   const drawn = (await page.evaluate(() => globalThis.__tcad.constructs))[0].info;
@@ -309,7 +309,7 @@ test("Linear pattern repeats the picked body along a direction", async ({ page, 
     linear: { direction: "Y", count: 3, spacing: 6 },
   });
   await commit(page, 5);
-  const peg = (await bodies(request))[1];
+  const peg = (await bodies(request)).at(1);
   expect(peg.volume).toBeCloseTo(3 * 8, 3);
   // A count the pattern cannot take is refused in the panel.
   await pickBody(page, "f4");

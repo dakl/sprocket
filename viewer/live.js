@@ -13,11 +13,12 @@
     }
     const changes = info.changes || [];
     const reference = changes.find((change) => change.action === "reference_changed");
-    const text = reference
-      ? `Rebuilt: ${reference.file || reference.feature_id} changed`
-      : info.author === "file"
-        ? "Reloaded from disk"
-        : `Updated by ${info.author}`;
+    let text = `Updated by ${info.author}`;
+    if (reference) {
+      text = `Rebuilt: ${reference.file || reference.feature_id} changed`;
+    } else if (info.author === "file") {
+      text = "Reloaded from disk";
+    }
     const featureIds = changes.map((change) => change.feature_id).filter(Boolean);
     return { text, featureIds: Array.from(new Set(featureIds)) };
   }

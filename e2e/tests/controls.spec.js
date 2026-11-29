@@ -148,7 +148,7 @@ test("a parameter that drives a sketch dimension moves the sketch itself, not on
   await expect
     .poll(async () => (await rpc(request, "measure")).volume, REBUILD)
     .toBeCloseTo(12_000, 3);
-  const sketch = (await rpc(request, "get_document")).features[0];
+  const [sketch] = (await rpc(request, "get_document")).features;
   expect(sketch.entities.find((item) => item.id === "e1").p1).toEqual([60, 0]);
   expect(sketch.constraints.find((item) => typeof item.value === "string").value).toBe("=w");
   await settled(page);
@@ -334,7 +334,7 @@ test("Mirror copies the selected shape across the line picked last, and the copy
     sketch.entities.find((entity) => entity.id === id),
   );
   // Across u = 0: (10, 0) and (25, 10) land at (-10, 0) and (-25, 10).
-  const mirrorU = line.p0[0];
+  const [mirrorU] = line.p0;
   expect(copy.p0[0]).toBeCloseTo(2 * mirrorU - original.p0[0], 4);
   expect(copy.p0[0]).toBeCloseTo(-10, 3);
   expect(copy.p1[0]).toBeCloseTo(-25, 3);

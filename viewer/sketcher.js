@@ -1759,7 +1759,7 @@ const SKETCHER_BASED_ON_REVISION = /based on revision/;
       cancel,
       sync,
       snapshot,
-      screenPointOfUV: screenPointOfUv,
+      screenPointOfUv,
       get active() {
         return active;
       },
