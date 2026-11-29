@@ -636,9 +636,6 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
 
   await expect.poll(groups, SLOW).toEqual([null, null]);
   await e9At(2);
-  // The Bodies row's "New" needs a selected body.
-  const newGroup = row("Bodies").locator(".browser-button", { hasText: "New" });
-  await expect(newGroup).toHaveClass(/disabled/);
 
   /** Drags the row labelled `from` onto the row labelled `to`, in small steps. */
   async function drag(from, to, { cancel = false } = {}) {
@@ -694,13 +691,85 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
   // A press without a drag still selects the body.
   await row("f2").locator(".browser-label").click();
   await expect(row("f2")).toHaveClass(/selected/, SLOW);
+});
 
-  // With a body selected, "New" puts it in a new group, named in the popover.
-  await expect(newGroup).not.toHaveClass(/disabled/);
-  await newGroup.click();
-  await page.locator("#group-name").fill("Solo");
+test("New makes nested groups inside the selected body's group, empty ones too, and they rename and delete", async ({
+  page,
+  request,
+}) => {
+  await rpc(request, "apply_edit", {
+    edits: [
+      { op: "insert", feature: { id: "s9", type: "sketch", plane: "XY", circle: { radius: 3, center: [40, 0] } } },
+      { op: "insert", feature: { id: "e9", type: "extrude", profile: "s9", distance: 5 } },
+    ],
+  });
+  const row = (/** @type {string} */ label) =>
+    page
+      .locator(".browser-row")
+      .filter({ has: page.locator(".browser-label", { hasText: new RegExp(`^${label}$`) }) });
+  const indent = async (/** @type {string} */ label) =>
+    parseFloat(await row(label).evaluate((element) => element.style.paddingLeft));
+  const groups = async () => (await rpc(request, "get_bodies")).bodies.map((body) => body.group);
+  const saved = async () => (await rpc(request, "get_document")).groups;
+  const newGroup = row("Bodies").locator(".browser-button", { hasText: "New" });
+  /**
+   * Presses New, checks the prefilled parent, and names the group.
+   * @param {string} name
+   * @param {{ parent: string, move?: boolean }} options
+   */
+  async function makeGroup(name, { parent, move = true }) {
+    await settled(page);
+    await newGroup.click();
+    await expect(page.locator("#group-parent")).toHaveValue(parent);
+    // A press inside the dialog keeps it open.
+    if (!move) await page.locator("#group-move").uncheck();
+    await page.locator("#group-name").click();
+    await page.locator("#group-name").fill(name);
+    await page.locator("#group-name").press("Enter");
+  }
+  await expect(row("e9")).toHaveCount(1, SLOW);
+
+  // f2 is in no group, so the new group goes at the top, and f2 moves into it.
+  await row("f2").locator(".browser-label").click();
+  await makeGroup("Arm", { parent: "" });
+  await expect.poll(groups, SLOW).toEqual(["Arm", null]);
+  await expect.poll(saved, SLOW).toEqual(["Arm"]);
+
+  // f2 is now in Arm, so the next new group goes inside Arm.
+  await expect(row("f2")).toHaveClass(/selected/, SLOW);
+  await makeGroup("Upper", { parent: "Arm" });
+  await expect.poll(groups, SLOW).toEqual(["Arm/Upper", null]);
+  await expect(row("Upper")).toHaveCount(1, SLOW);
+  expect(await indent("Upper")).toBeGreaterThan(await indent("Arm"));
+  expect(await indent("f2")).toBeGreaterThan(await indent("Upper"));
+
+  // Unticking the box makes an empty group, which lasts.
+  await row("e9").locator(".browser-label").click();
+  await expect(row("e9")).toHaveClass(/selected/, SLOW);
+  await makeGroup("Spare", { parent: "", move: false });
+  await expect.poll(saved, SLOW).toEqual(["Arm", "Arm/Upper", "Spare"]);
+  await expect(row("Spare")).toHaveCount(1, SLOW);
+  expect(await groups()).toEqual(["Arm/Upper", null]);
+
+  // Renaming Arm renames the group inside it too.
+  await row("Arm").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename group…" }).click();
+  await expect(page.locator("#group-name")).toHaveValue("Arm");
+  await page.locator("#group-name").fill("Leg");
   await page.locator("#group-name").press("Enter");
-  await expect.poll(groups, SLOW).toEqual(["Solo", null]);
+  await expect.poll(groups, SLOW).toEqual(["Leg/Upper", null]);
+  await expect.poll(saved, SLOW).toEqual(["Leg", "Leg/Upper", "Spare"]);
+
+  // Deleting Upper moves f2 up into Leg, and undo puts it back.
+  await settled(page);
+  await row("Upper").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete group" }).click();
+  await expect.poll(groups, SLOW).toEqual(["Leg", null]);
+  await expect(row("Upper")).toHaveCount(0, SLOW);
+  await page.mouse.click(640, 790);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups, SLOW).toEqual(["Leg/Upper", null]);
+  await expect(row("Upper")).toHaveCount(1, SLOW);
 });
 
 test("the Sketches folder's eye hides every sketch, and a second click shows them", async ({

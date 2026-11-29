@@ -107,13 +107,53 @@ test("set_body passes a group, and null takes the body out of it", () => {
   ]);
 });
 
-test("rename_group sets the new name on every body in the group, as one batch", () => {
-  assert.deepEqual(editsFor(box, { type: "rename_group", ids: ["f2", "f4"], group: " Arm " }), [
-    { op: "set_body", id: "f2", group: "Arm" },
-    { op: "set_body", id: "f4", group: "Arm" },
+const tree = [
+  { id: "f2", group: "Arm" },
+  { id: "f4", group: "Arm/Upper" },
+  { id: "f6", group: "Armour" },
+  { id: "f8", group: null },
+];
+
+test("rename_group renames a group and its subgroups, saved ones too, as one batch", () => {
+  assert.deepEqual(
+    editsFor(box, { type: "rename_group", from: "Arm", to: " Leg ", bodies: tree, groups: ["Arm/Empty", "Other"] }),
+    [
+      { op: "set_body", id: "f2", group: "Leg" },
+      { op: "set_body", id: "f4", group: "Leg/Upper" },
+      { op: "set_groups", groups: ["Leg/Empty", "Other"] },
+    ],
+  );
+  // An empty saved group renames with set_groups alone.
+  assert.deepEqual(editsFor(box, { type: "rename_group", from: "Other", to: "Spare", bodies: tree, groups: ["Other"] }), [
+    { op: "set_groups", groups: ["Spare"] },
   ]);
-  assert.throws(() => editsFor(box, { type: "rename_group", ids: ["f2"], group: " " }), /must not be empty/);
-  assert.throws(() => editsFor(box, { type: "rename_group", ids: [], group: "Arm" }), /needs the ids/);
+  assert.throws(
+    () => editsFor(box, { type: "rename_group", from: "Arm", to: "Leg/ ", bodies: tree, groups: [] }),
+    /must not be empty/,
+  );
+});
+
+test("new_group saves the group and moves the chosen bodies into it", () => {
+  assert.deepEqual(editsFor(box, { type: "new_group", path: "Arm / Lower", ids: ["f8"], groups: ["Other"] }), [
+    { op: "set_groups", groups: ["Other", "Arm/Lower"] },
+    { op: "set_body", id: "f8", group: "Arm/Lower" },
+  ]);
+  assert.deepEqual(editsFor(box, { type: "new_group", path: "Empty", groups: [] }), [
+    { op: "set_groups", groups: ["Empty"] },
+  ]);
+  assert.throws(() => editsFor(box, { type: "new_group", path: "Other", groups: ["Other"] }), /already exists/);
+});
+
+test("delete_group moves its bodies up a level and keeps the group above", () => {
+  assert.deepEqual(editsFor(box, { type: "delete_group", path: "Arm/Upper", bodies: tree, groups: ["Arm/Upper"] }), [
+    { op: "set_body", id: "f4", group: "Arm" },
+    { op: "set_groups", groups: ["Arm"] },
+  ]);
+  assert.deepEqual(editsFor(box, { type: "delete_group", path: "Arm", bodies: tree, groups: ["Arm/Upper"] }), [
+    { op: "set_body", id: "f2", group: null },
+    { op: "set_body", id: "f4", group: null },
+    { op: "set_groups", groups: [] },
+  ]);
 });
 
 test("move_to_group moves bodies into a group, or out of one with null, as one batch", () => {

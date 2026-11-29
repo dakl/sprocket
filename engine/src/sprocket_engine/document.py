@@ -286,6 +286,7 @@ class Document:
         path: Path | None = None,
         appearances: list[dict] | None = None,
         bodies: dict | None = None,
+        groups: list | None = None,
     ):
         self.features = list(features or [])
         self.rollback_index = len(self.features) if rollback_index is None else rollback_index
@@ -299,6 +300,10 @@ class Document:
         # before deletes dropped it, so it is dropped here.
         ids = {feature.get("id") for feature in self.features}
         self.bodies = {key: value for key, value in (bodies or {}).items() if key in ids}
+        # Body groups made on their own, so they last while empty. A group a body
+        # names is there anyway, and so is every group above one: "Arm/Upper" is
+        # inside "Arm".
+        self.groups = list(groups or [])
         self.revision = revision
         self.log = list(log or [])
         self.path = Path(path) if path else None
@@ -383,6 +388,12 @@ class Document:
             except DocumentError as exc:
                 raise DocumentError(f"{path}: body {body_id!r}: {exc}") from None
 
+        groups = data.get("groups", [])
+        try:
+            _check_groups(groups)
+        except DocumentError as exc:
+            raise DocumentError(f"{path}: {exc}") from None
+
         for feature in features:
             assign_constraint_ids(feature)
         document = cls(
@@ -394,6 +405,7 @@ class Document:
             path,
             appearances,
             bodies,
+            groups,
         )
         resolve_parameters(document.parameters)  # fail at open, not at first build
         document.saved_sha256 = hashlib.sha256(raw_bytes).hexdigest()
@@ -408,6 +420,8 @@ class Document:
             "parameters": self.parameters,
             "appearances": self.appearances,
             "bodies": self.bodies,
+            # Only when set, so a file with no saved groups keeps its bytes.
+            **({"groups": self.groups} if self.groups else {}),
             "revision": self.revision,
             "log": self.log,
         }
@@ -557,6 +571,7 @@ class Document:
             [],
             appearances=copy.deepcopy(self.appearances),
             bodies=copy.deepcopy(self.bodies),
+            groups=list(self.groups),
         )
         entries = [trial._apply_one(edit, author) for edit in edits]
 
@@ -565,6 +580,7 @@ class Document:
         self.parameters = trial.parameters
         self.appearances = trial.appearances
         self.bodies = trial.bodies
+        self.groups = trial.groups
         self.revision += 1
         for entry in entries:
             entry["revision"] = self.revision
@@ -584,6 +600,7 @@ class Document:
                 "parameters": self.parameters,
                 "appearances": self.appearances,
                 "bodies": self.bodies,
+                "groups": self.groups,
             }
         )
 
@@ -600,6 +617,7 @@ class Document:
         self.parameters = copy.deepcopy(snapshot["parameters"])
         self.appearances = copy.deepcopy(snapshot.get("appearances", []))
         self.bodies = copy.deepcopy(snapshot.get("bodies", {}))
+        self.groups = list(snapshot.get("groups", []))
         self.revision += 1
         if log:
             self.log.append(
@@ -664,11 +682,12 @@ class Document:
             "edit_sketch": self._edit_sketch,
             "set_body": self._set_body,
             "set_appearances": self._set_appearances,
+            "set_groups": self._set_groups,
         }.get(kind)
         if handler is None:
             raise DocumentError(
                 f"unknown edit op {kind!r} (known: insert, update, delete, move, "
-                "set_rollback, set_parameter, edit_sketch, set_body, set_appearances)"
+                "set_rollback, set_parameter, edit_sketch, set_body, set_appearances, set_groups)"
             )
         detail = handler(edit)
         return {"author": author, "action": kind, "at": _now(), **detail}
@@ -943,6 +962,13 @@ class Document:
             **{name: edit[name] for name in BODY_EDIT_FIELDS if name in edit},
         }
 
+    def _set_groups(self, edit: dict) -> dict:
+        """Replaces the saved body groups, the ones that last while empty."""
+        groups = edit.get("groups")
+        _check_groups(groups)
+        self.groups = list(groups)
+        return {"groups": self.groups}
+
     def _set_appearances(self, edit: dict) -> dict:
         """Replaces the face colours with `edit["appearances"]`.
 
@@ -1046,7 +1072,8 @@ def _check_appearances(appearances) -> None:
 
 
 # The body settings `set_body` changes as a logged edit. A group names the
-# bodies that export together, as one 3MF per group.
+# bodies that export together, as one 3MF per group. A group is a path:
+# "Arm/Upper" is the group Upper inside the group Arm.
 BODY_EDIT_FIELDS = ("name", "color", "material", "group")
 
 
@@ -1063,14 +1090,33 @@ def _check_body_settings(settings) -> None:
         raise DocumentError(
             f"unknown material {settings['material']!r} (known: {', '.join(PRESETS)})"
         )
-    for name in ("name", "group"):
-        if name in settings and not (isinstance(settings[name], str) and settings[name]):
-            raise DocumentError(f"a body {name} must be a non-empty string")
+    if "name" in settings and not (isinstance(settings["name"], str) and settings["name"]):
+        raise DocumentError("a body name must be a non-empty string")
+    if "group" in settings:
+        _check_group_path(settings["group"])
     if "color" in settings and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(settings["color"])):
         raise DocumentError(f"a body color must be #rrggbb, not {settings['color']!r}")
     for name in ("visible", "ghost"):
         if name in settings and not isinstance(settings[name], bool):
             raise DocumentError(f"a body's {name} must be true or false")
+
+
+def _check_group_path(group) -> None:
+    """A group is "Name" or "Parent/Name": non-empty parts joined by "/"."""
+    if not isinstance(group, str) or not all(part.strip() for part in group.split("/")):
+        raise DocumentError(
+            f"a body group must be a name, or names joined by '/' such as 'Arm/Upper', "
+            f"not {group!r}"
+        )
+
+
+def _check_groups(groups) -> None:
+    if not isinstance(groups, list):
+        raise DocumentError("'groups' must be a list of group names")
+    for group in groups:
+        _check_group_path(group)
+    if len(set(groups)) != len(groups):
+        raise DocumentError("'groups' names a group twice")
 
 
 def _referenced_ids(feature: dict) -> list[str]:

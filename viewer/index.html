@@ -250,8 +250,14 @@
     #colour-popover { padding: 10px; width: 196px; }
     #group-popover { padding: 10px; width: 220px; }
     #group-popover .popover-title { color: #bbb; font-size: 12px; margin-bottom: 8px; }
-    #group-popover form { display: flex; gap: 6px; }
-    #group-popover input {
+    #group-popover form { display: flex; flex-direction: column; gap: 8px; }
+    #group-popover .group-name-row { display: flex; gap: 6px; }
+    #group-popover .group-parent-row, #group-popover .group-move-row { display: flex; align-items: center; gap: 6px; color: #bbb; font-size: 12px; }
+    #group-popover select {
+      flex: 1; min-width: 0; background: #1e1e1e; color: #eee; border: 1px solid #555; border-radius: 4px;
+      font: 12px -apple-system, sans-serif; padding: 3px 4px;
+    }
+    #group-popover input[type="text"] {
       flex: 1; min-width: 0; background: #1e1e1e; color: #eee; border: 1px solid #555; border-radius: 4px;
       font: 12px -apple-system, sans-serif; padding: 4px 6px;
     }
@@ -767,7 +773,11 @@
   <div id="drag-label"></div>
   <div id="group-popover" role="dialog" aria-label="Body group">
     <div class="popover-title"></div>
-    <form><input type="text" id="group-name" placeholder="Group name" aria-label="Group name" /><button type="submit">Set</button></form>
+    <form>
+      <label class="group-parent-row">Inside <select id="group-parent" aria-label="Parent group"></select></label>
+      <div class="group-name-row"><input type="text" id="group-name" placeholder="Group name" aria-label="Group name" /><button type="submit">Set</button></div>
+      <label class="group-move-row"><input type="checkbox" id="group-move" /> <span></span></label>
+    </form>
   </div>
   <div id="colour-popover" role="dialog" aria-label="Colour">
     <div class="popover-title"></div>
@@ -3116,6 +3126,7 @@
     let gridVisible = true;
     let browserFeatures = [];
     let documentParameters = {}; // the document's named parameters, as stored: numbers and "=expressions"
+    let documentGroups = []; // the document's saved body groups, the ones that last while empty
 
     // Three eyes: filled is shown, dashed a ghost (a body drawn translucent),
     // struck through hidden. The filled eye's pupil is a hole, so it reads on
@@ -3424,16 +3435,14 @@
         group: "bodies",
         label: "Bodies",
         drop: { kind: "ungroup" },
-        // A group exists only as a body's setting, so a new group starts with the selected body.
+        // A new group goes inside the selected body's group, and can take that body with it.
         button: mesh && {
           label: "New",
-          title: selectedBodyId ? "New group with the selected body" : "Select a body first",
-          onClick: selectedBodyId
-            ? (event) => {
-                const body = mesh.geometry.userData.bodies.find((item) => item.id === selectedBodyId);
-                if (body) showGroupPopover(event.clientX, event.clientY, { ids: [body.id], group: null }, "New group for " + body.name, "");
-              }
-            : null,
+          title: "New group",
+          onClick: (event) => {
+            const body = selectedPartBody();
+            openNewGroup(event.clientX, event.clientY, (body && body.group) || "", body);
+          },
         },
         dim: !mesh,
         visible: Boolean(mesh) && bodyVisible,
@@ -3452,31 +3461,59 @@
           addRow({ depth: 2, label: "Body1", visible: bodyVisible, onToggle: () => { bodyVisible = !bodyVisible; applyVisibility(); renderBrowser(); } });
         }
         // A body group is a row of its own, where its first body would be, with
-        // its bodies under it. Its eye hides or shows them all as one undo step:
-        // it shows them when any is hidden, else hides them.
-        const shownGroups = new Set();
-        for (const body of bodies) {
-          if (body.group && !body.reference) {
-            if (shownGroups.has(body.group)) continue;
-            shownGroups.add(body.group);
-            const key = "body-group:" + body.group;
-            const members = bodies.filter((item) => item.group === body.group && !item.reference);
-            const allShown = members.every((item) => item.visible !== false);
-            addRow({
-              depth: 2,
-              group: key,
-              label: body.group,
-              visible: allShown,
-              onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((item) => item.id), visible: !allShown }),
-              onContextMenu: (event) => openGroupRowMenu(event.clientX, event.clientY, body.group, members),
-              drop: { kind: "group", group: body.group },
-            });
-            if (collapsedGroups.has(key)) continue;
-            for (const member of members) addBodyRow(member, 3);
-          } else {
-            addBodyRow(body, 2);
+        // its bodies and subgroups under it ("Arm/Upper" is Upper inside Arm).
+        // Saved groups that hold no body come last. A group's eye hides or shows
+        // every body inside it as one undo step: it shows them when any is
+        // hidden, else hides them.
+        const root = { path: "", items: [], nodes: new Map(), bodies: [] };
+        const nodeFor = (path) => {
+          let node = root;
+          for (const part of path.split("/")) {
+            const childPath = node.path ? node.path + "/" + part : part;
+            let child = node.nodes.get(part);
+            if (!child) {
+              child = { path: childPath, items: [], nodes: new Map(), bodies: [] };
+              node.nodes.set(part, child);
+              node.items.push({ node: child });
+            }
+            node = child;
           }
+          return node;
+        };
+        for (const body of bodies) {
+          const node = body.group && !body.reference ? nodeFor(body.group) : root;
+          node.items.push({ body });
         }
+        for (const group of documentGroups) nodeFor(group);
+        const membersOf = (node) => [
+          ...node.items.filter((item) => item.body).map((item) => item.body),
+          ...node.items.filter((item) => item.node).flatMap((item) => membersOf(item.node)),
+        ];
+        const addLevel = (node, depth) => {
+          for (const item of node.items) {
+            if (item.body) {
+              addBodyRow(item.body, depth);
+              continue;
+            }
+            const path = item.node.path;
+            const key = "body-group:" + path;
+            const members = membersOf(item.node);
+            const allShown = members.every((body) => body.visible !== false);
+            addRow({
+              depth,
+              group: key,
+              label: groupLeaf(path),
+              visible: allShown,
+              noEye: !members.length,
+              dim: !members.length,
+              onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((body) => body.id), visible: !allShown }),
+              onContextMenu: (event) => openGroupRowMenu(event.clientX, event.clientY, path),
+              drop: { kind: "group", group: path },
+            });
+            if (!collapsedGroups.has(key)) addLevel(item.node, depth + 1);
+          }
+        };
+        addLevel(root, 2);
       }
 
       function addBodyRow(body, depth) {
@@ -3641,9 +3678,11 @@
         .then((document) => {
           sawRevision(document.revision);
           const next = document.parameters || {};
-          if (JSON.stringify(next) === JSON.stringify(documentParameters)) return;
+          const groups = document.groups || [];
+          if (JSON.stringify(next) === JSON.stringify(documentParameters) && JSON.stringify(groups) === JSON.stringify(documentGroups)) return;
           // A box being typed in keeps its text: the rebuild that follows an add repaints around it.
           documentParameters = next;
+          documentGroups = groups;
           renderBrowser();
         })
         .catch(() => {});
@@ -4140,6 +4179,8 @@
     const colourPopoverEl = document.getElementById("colour-popover");
     const groupPopoverEl = document.getElementById("group-popover");
     const groupNameEl = document.getElementById("group-name");
+    const groupParentEl = document.getElementById("group-parent");
+    const groupMoveEl = document.getElementById("group-move");
     // What the group popover's name goes to: {body} for a new group, or
     // {group, ids} to rename a group.
     let groupTarget = null;
@@ -4161,9 +4202,42 @@
     }
 
     /// The body groups in the mesh header, in the order their first body comes.
+    /// The groups that hold a body: what a per-group export writes.
     function bodyGroups() {
       const bodies = (mesh && mesh.geometry.userData.bodies) || [];
       return [...new Set(bodies.map((body) => body.group).filter(Boolean))];
+    }
+
+    /// Every group, sorted: the saved ones (which may be empty), the ones a body
+    /// names, and every group above one, since "Arm/Upper" is inside "Arm".
+    function allGroups() {
+      const paths = new Set();
+      for (const group of [...documentGroups, ...bodyGroups()]) {
+        const parts = group.split("/");
+        parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join("/")));
+      }
+      return [...paths].sort();
+    }
+
+    /// [{id, group}] for every body, which the group gestures need.
+    function bodyGroupList() {
+      const bodies = (mesh && mesh.geometry.userData.bodies) || [];
+      return bodies.map((body) => ({ id: body.id, group: body.group || null }));
+    }
+
+    /// The selected body, or null when none is or it is a reference body.
+    function selectedPartBody() {
+      const bodies = (mesh && mesh.geometry.userData.bodies) || [];
+      return bodies.find((body) => body.id === selectedBodyId && !body.reference) || null;
+    }
+
+    /// The group above `path`, or "" at the top.
+    function parentGroup(path) {
+      return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    }
+
+    function groupLeaf(path) {
+      return path.slice(path.lastIndexOf("/") + 1);
     }
 
     /// A group is a body setting, so moving a body is one set_body edit:
@@ -4175,28 +4249,56 @@
     /// The groups to move `body` to, a new one, or out of its group.
     function openGroupMenu(x, y, body) {
       openMenu(x, y, body.name + " group", [
-        ...bodyGroups().filter((group) => group !== body.group).map((group) => ({ label: "Move to " + group, action: () => setBodyGroup(body, group) })),
+        ...allGroups().filter((group) => group !== body.group).map((group) => ({ label: "Move to " + group, action: () => setBodyGroup(body, group) })),
         { label: "New group…", action: () => openGroupPopover(x, y, body) },
         body.group ? { label: "Remove from " + body.group, action: () => setBodyGroup(body, null) } : null,
       ]);
     }
 
     function openGroupPopover(x, y, body) {
-      showGroupPopover(x, y, { body }, "New group for " + body.name, "");
+      openNewGroup(x, y, body.group || "", body);
+    }
+
+    /// The new-group dialog: a name, the group it goes inside (`parent`, "" for
+    /// the top), and, when `body` is given, a box that moves it into the group.
+    function openNewGroup(x, y, parent, body) {
+      showGroupPopover(x, y, { newGroup: true }, "New group", "", { parent, body });
     }
 
     /// The group row's menu.
-    function openGroupRowMenu(x, y, group, members) {
-      openMenu(x, y, group, [
-        { label: "Rename group…", action: () => showGroupPopover(x, y, { group, ids: members.map((body) => body.id) }, "Rename " + group, group) },
+    function openGroupRowMenu(x, y, path) {
+      openMenu(x, y, path, [
+        { label: "Rename group…", action: () => showGroupPopover(x, y, { rename: path }, "Rename " + path, groupLeaf(path)) },
+        { label: "New group inside…", action: () => openNewGroup(x, y, path, selectedPartBody()) },
+        { label: "Delete group", action: () => sendCommand({ type: "delete_group", path, bodies: bodyGroupList(), groups: documentGroups }) },
       ]);
     }
 
-    function showGroupPopover(x, y, target, title, value) {
+    /// `options.parent` shows the "Inside" list with that group chosen, and
+    /// `options.body` shows the box that moves that body into the new group.
+    function showGroupPopover(x, y, target, title, value, options = {}) {
       closeMenus();
-      groupTarget = target;
+      groupTarget = { ...target, moveBody: options.body || null };
       groupPopoverEl.querySelector(".popover-title").textContent = title;
       groupNameEl.value = value;
+      const parentRow = groupPopoverEl.querySelector(".group-parent-row");
+      parentRow.style.display = options.parent === undefined ? "none" : "";
+      if (options.parent !== undefined) {
+        groupParentEl.innerHTML = "";
+        for (const group of ["", ...allGroups()]) {
+          const option = document.createElement("option");
+          option.value = group;
+          option.textContent = group || "Top level";
+          groupParentEl.appendChild(option);
+        }
+        groupParentEl.value = options.parent;
+      }
+      const moveRow = groupPopoverEl.querySelector(".group-move-row");
+      moveRow.style.display = options.body ? "" : "none";
+      if (options.body) {
+        groupMoveEl.checked = true;
+        moveRow.querySelector("span").textContent = "Move " + options.body.name + " into new group";
+      }
       placeAt(groupPopoverEl, x, y);
       groupNameEl.focus();
       groupNameEl.select();
@@ -4207,9 +4309,15 @@
       const target = groupTarget;
       if (!name || !target) return;
       closeMenus();
-      if (target.body) setBodyGroup(target.body, name);
-      else if (target.group === null) sendCommand({ type: "move_to_group", ids: target.ids, group: name });
-      else if (name !== target.group) sendCommand({ type: "rename_group", ids: target.ids, group: name });
+      if (target.newGroup) {
+        const parent = groupParentEl.value;
+        const ids = target.moveBody && groupMoveEl.checked ? [target.moveBody.id] : [];
+        sendCommand({ type: "new_group", path: parent ? parent + "/" + name : name, ids, groups: documentGroups });
+      } else if (target.rename) {
+        const parent = parentGroup(target.rename);
+        const to = parent ? parent + "/" + name : name;
+        if (to !== target.rename) sendCommand({ type: "rename_group", from: target.rename, to, bodies: bodyGroupList(), groups: documentGroups });
+      } else if (target.group === null) sendCommand({ type: "move_to_group", ids: target.ids, group: name });
     });
 
     /// Shows `element` at (x, y), kept inside the window.
@@ -4372,7 +4480,7 @@
     // A press anywhere else closes them; one inside does not.
     window.addEventListener("pointerdown", (event) => {
       if (!menuOpen()) return;
-      if (contextMenuEl.contains(event.target) || colourPopoverEl.contains(event.target)) return;
+      if ([contextMenuEl, colourPopoverEl, groupPopoverEl].some((element) => element.contains(event.target))) return;
       closeMenus();
     }, true);
 
