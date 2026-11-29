@@ -8,7 +8,7 @@
   /// ([{action, feature_id}]). The person's own edits and view changes, which
   /// have no author, get no cue: they already know.
   /**
-   * @param {{ author?: string, changes?: { action: string, feature_id?: string, file?: string }[] } | null | undefined} info
+   * @param {{ author?: string | null, changes?: { action: string, feature_id?: string, file?: string }[] } | null | undefined} info
    * @param {string} [ownAuthor]
    */
   function changeCue(info, ownAuthor) {

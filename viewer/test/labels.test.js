@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { layoutLabels, leaderEnd, LEADER, MARGIN } = require("../labels.js");
+const { must } = require("./support.js");
 
 const view = { left: 0, top: 0, width: 1000, height: 800 };
 // The layout aims for GAP between labels and can stop a hair short of it, so
@@ -9,7 +10,7 @@ const overlaps = (a, b) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 test("a label sits a leader length out from its anchor, away from the centre", () => {
-  const [label] = layoutLabels([{ id: "a", x: 700, y: 400, width: 40, height: 16 }], view);
+  const label = must(layoutLabels([{ id: "a", x: 700, y: 400, width: 40, height: 16 }], view)[0]);
   assert.equal(label.x + label.width / 2, 700 + LEADER);
   assert.equal(label.y + label.height / 2, 400);
   assert.deepEqual([label.anchorX, label.anchorY], [700, 400]);
@@ -20,7 +21,10 @@ test("labels whose anchors share a point end up apart", () => {
   const labels = layoutLabels(anchors, view);
   for (let i = 0; i < labels.length; i += 1) {
     for (let j = i + 1; j < labels.length; j += 1) {
-      assert.ok(!overlaps(labels[i], labels[j]), `${labels[i].id} overlaps ${labels[j].id}`);
+      assert.ok(
+        !overlaps(labels[i], labels[j]),
+        `${must(labels[i]).id} overlaps ${must(labels[j]).id}`,
+      );
     }
   }
 });
@@ -37,7 +41,7 @@ test("anchors on the centre each get a direction of their own", () => {
 });
 
 test("a label near the edge stays on screen", () => {
-  const [label] = layoutLabels([{ id: "a", x: 990, y: 5, width: 80, height: 16 }], view);
+  const label = must(layoutLabels([{ id: "a", x: 990, y: 5, width: 80, height: 16 }], view)[0]);
   assert.ok(label.x >= MARGIN && label.x + label.width <= view.width - MARGIN);
   assert.ok(label.y >= MARGIN && label.y + label.height <= view.height - MARGIN);
 });
@@ -79,7 +83,10 @@ test("labels crowded against the edge of the view still end up apart", () => {
   }
   for (let i = 0; i < labels.length; i += 1) {
     for (let j = i + 1; j < labels.length; j += 1) {
-      assert.ok(!overlaps(labels[i], labels[j]), `${labels[i].id} overlaps ${labels[j].id}`);
+      assert.ok(
+        !overlaps(labels[i], labels[j]),
+        `${must(labels[i]).id} overlaps ${must(labels[j]).id}`,
+      );
     }
   }
 });

@@ -151,7 +151,7 @@
   }
 
   /// The point on a label's edge nearest its anchor, where the leader line ends.
-  /** @param {Label} label */
+  /** @param {Omit<Label, "id">} label */
   function leaderEnd(label) {
     return {
       x: clamp(label.anchorX, label.x, label.x + label.width),

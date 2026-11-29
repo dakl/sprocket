@@ -36,7 +36,7 @@ const COLOUR_HASH = /^#/;
   /**
    * One set_appearances entry: a colour and maybe a finish for the faces `select` picks.
    * @typedef {{ color: string | null, select: unknown, material?: string }} Appearance
-   * @typedef {{ entries: { index: number, faces: number }[], selector: unknown }} FaceAppearance
+   * @typedef {{ entries: { index: number, color?: string | null, material?: string | null, faces: number }[], selector: unknown }} FaceAppearance
    *   The daemon's get_face_appearance reply: the entries that reach this face,
    *   how many faces each colours, and a selector for this face alone.
    */

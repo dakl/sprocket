@@ -1,6 +1,20 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { editsFor } = require("../edits.js");
+const { must } = require("./support.js");
+
+/**
+ * The feature the edit at `index` inserts or updates.
+ * @param {ReturnType<typeof editsFor>} edits
+ * @param {number} [index]
+ * @returns {Feature}
+ */
+function featureOf(edits, index = 0) {
+  const edit = must(edits.at(index));
+  return edit.op === "insert" || edit.op === "update"
+    ? edit.feature
+    : assert.fail(`expected an insert or an update, got a ${edit.op}`);
+}
 
 const DOES_NOT_START_WITH = /does not start with a digit/;
 const ENTITIES_OR_POLYGON = /entities or polygon/;
@@ -23,14 +37,14 @@ const box = { features: [sketch, extrude], rollbackIndex: 2 };
 const topFace = { type: "extrude_face", point: [0, 0, 10], normal: [0, 0, 1], distance: 5 };
 
 test("extrude_face appends a feature based on the newest one, with a fresh id", () => {
-  const [insert] = editsFor(box, topFace);
-  assert.equal(insert.op, "insert");
-  assert.equal(insert.feature.id, "f3");
-  assert.equal(insert.feature.base, "e1");
-  assert.deepEqual(insert.feature.face.select[1], {
-    op: "nearest_to",
-    point: [0, 0, 10],
-    normal: [0, 0, 1],
+  const edits = editsFor(box, topFace);
+  assert.equal(must(edits[0]).op, "insert");
+  const insert = featureOf(edits);
+  assert.equal(insert.id, "f3");
+  assert.equal(insert.base, "e1");
+  assert.deepEqual(insert.face, {
+    from: "part",
+    select: [{ op: "faces" }, { op: "nearest_to", point: [0, 0, 10], normal: [0, 0, 1] }],
   });
 });
 
@@ -48,14 +62,14 @@ test("building after a rollback deletes the tail from the end, then inserts", ()
     },
   );
   assert.deepEqual(edits.slice(0, 1), [{ op: "delete", id: "e1" }]);
-  assert.equal(edits[1].feature.id, "f2");
+  assert.equal(featureOf(edits, 1).id, "f2");
 });
 
 test("an id already in use is skipped", () => {
   const crowded = { features: [sketch, { ...extrude, id: "f2" }], rollbackIndex: 2 };
-  assert.equal(editsFor(crowded, topFace)[0].feature.id, "f3");
+  assert.equal(featureOf(editsFor(crowded, topFace)).id, "f3");
   const taken = { features: [sketch, { ...extrude, id: "f3" }], rollbackIndex: 2 };
-  assert.equal(editsFor(taken, topFace)[0].feature.id, "f4");
+  assert.equal(featureOf(editsFor(taken, topFace)).id, "f4");
 });
 
 test("extrude_sketch fuses into the newest solid, skipping sketches", () => {
@@ -63,20 +77,24 @@ test("extrude_sketch fuses into the newest solid, skipping sketches", () => {
     features: [sketch, extrude, { id: "s2", type: "sketch", plane: "XY", polygon: [] }],
     rollbackIndex: 3,
   };
-  const [insert] = editsFor(withSecondSketch, {
-    type: "extrude_sketch",
-    profile: "s2",
-    distance: 4,
-  });
-  assert.equal(insert.feature.base, "e1");
+  const insert = featureOf(
+    editsFor(withSecondSketch, {
+      type: "extrude_sketch",
+      profile: "s2",
+      distance: 4,
+    }),
+  );
+  assert.equal(insert.base, "e1");
 });
 
 test("the first extrude has no base", () => {
-  const [insert] = editsFor(
-    { features: [sketch], rollbackIndex: 1 },
-    { type: "extrude_sketch", profile: "s1", distance: 4 },
+  const insert = featureOf(
+    editsFor(
+      { features: [sketch], rollbackIndex: 1 },
+      { type: "extrude_sketch", profile: "s1", distance: 4 },
+    ),
   );
-  assert.equal("base" in insert.feature, false);
+  assert.equal("base" in insert, false);
 });
 
 test("extrude_sketch refuses a sketch that is not there", () => {
@@ -91,17 +109,19 @@ test("extrude_face refuses an empty document", () => {
 });
 
 test("dragging a corner turns a rect sketch into a polygon and leaves the input alone", () => {
-  const [update] = editsFor(box, {
-    type: "update_sketch",
-    id: "s1",
-    polygon: [
-      [0, 0],
-      [1, 0],
-      [1, 1],
-    ],
-  });
-  assert.equal("rect" in update.feature, false);
-  assert.deepEqual(update.feature.polygon, [
+  const update = featureOf(
+    editsFor(box, {
+      type: "update_sketch",
+      id: "s1",
+      polygon: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ],
+    }),
+  );
+  assert.equal("rect" in update, false);
+  assert.deepEqual(update.polygon, [
     [0, 0],
     [1, 0],
     [1, 1],
@@ -152,16 +172,18 @@ test("an unknown gesture is an error, not a silent no-op", () => {
 const drawn = [{ id: "e1", kind: "line", p0: [0, 0], p1: [1, 0] }];
 
 test("add_sketch takes entities and constraints as well as a polygon", () => {
-  const [insert] = editsFor(
-    { features: [], rollbackIndex: 0 },
-    {
-      type: "add_sketch",
-      plane: "XY",
-      entities: drawn,
-      constraints: [{ kind: "horizontal", e: "e1" }],
-    },
+  const insert = featureOf(
+    editsFor(
+      { features: [], rollbackIndex: 0 },
+      {
+        type: "add_sketch",
+        plane: "XY",
+        entities: drawn,
+        constraints: [{ kind: "horizontal", e: "e1" }],
+      },
+    ),
   );
-  assert.deepEqual(insert.feature, {
+  assert.deepEqual(insert, {
     id: "f1",
     type: "sketch",
     plane: "XY",
@@ -173,10 +195,10 @@ test("add_sketch takes entities and constraints as well as a polygon", () => {
 
 test("extrude_sketch with profiles keeps the region names and checks every sketch exists", () => {
   const profiles = [{ sketch: "s1", bounded_by: ["e1", "e2"], inside: [1, 1] }];
-  const [insert] = editsFor(box, { type: "extrude_sketch", profiles, distance: 3 });
-  assert.deepEqual(insert.feature.profiles, profiles);
-  assert.equal("profile" in insert.feature, false);
-  assert.equal(insert.feature.base, "e1");
+  const insert = featureOf(editsFor(box, { type: "extrude_sketch", profiles, distance: 3 }));
+  assert.deepEqual(insert.profiles, profiles);
+  assert.equal("profile" in insert, false);
+  assert.equal(insert.base, "e1");
   assert.throws(
     () =>
       editsFor(box, {
@@ -190,11 +212,13 @@ test("extrude_sketch with profiles keeps the region names and checks every sketc
 });
 
 test("update_sketch_entities redraws a sketch and drops its old single shape", () => {
-  const [update] = editsFor(box, { type: "update_sketch_entities", id: "s1", entities: drawn });
-  assert.equal("rect" in update.feature, false);
-  assert.deepEqual(update.feature.entities, drawn);
-  assert.deepEqual(update.feature.constraints, []);
-  assert.equal(update.feature.plane, "XY");
+  const update = featureOf(
+    editsFor(box, { type: "update_sketch_entities", id: "s1", entities: drawn }),
+  );
+  assert.equal("rect" in update, false);
+  assert.deepEqual(update.entities, drawn);
+  assert.deepEqual(update.constraints, []);
+  assert.equal(update.plane, "XY");
   assert.throws(
     () => editsFor(box, { type: "update_sketch_entities", id: "e1", entities: drawn }),
     NO_SKETCH,
@@ -208,7 +232,7 @@ test("extrude_face uses the selector the engine made from the pick, when there i
     expected_count: 1,
   };
   const edits = editsFor(box, { type: "extrude_face", face, distance: 5 });
-  assert.deepEqual(edits.at(-1).feature.face, face);
+  assert.deepEqual(featureOf(edits, -1).face, face);
 });
 
 test("extrude_face without a selector still needs the point and normal", () => {
@@ -234,11 +258,15 @@ test("add_feature inserts a tool panel's feature with a fresh id", () => {
 
 test("set_parameter takes a number, a typed number, or an expression with or without its =", () => {
   const one = (value) => editsFor(box, { type: "set_parameter", name: "width", value })[0];
+  const stored = (value) => {
+    const edit = must(one(value));
+    return edit.op === "set_parameter" ? edit.value : assert.fail(`got a ${edit.op}`);
+  };
   assert.deepEqual(one(12.5), { op: "set_parameter", name: "width", value: 12.5 });
-  assert.equal(one(" 40 ").value, 40);
-  assert.equal(one("1e2").value, 100);
-  assert.equal(one("depth * 2").value, "=depth * 2");
-  assert.equal(one("=depth*2").value, "=depth*2");
+  assert.equal(stored(" 40 "), 40);
+  assert.equal(stored("1e2"), 100);
+  assert.equal(stored("depth * 2"), "=depth * 2");
+  assert.equal(stored("=depth*2"), "=depth*2");
   assert.deepEqual(editsFor(box, { type: "set_parameter", name: "width", value: null })[0], {
     op: "set_parameter",
     name: "width",
@@ -263,11 +291,10 @@ test("set_parameter refuses an empty value and a name that is not an identifier"
 
 test("a construct feature can be the first feature, and a later extrude does not build on it", () => {
   const plane = { type: "plane", plane: "XY", offset: 5 };
-  const [insert] = editsFor(
-    { features: [], rollbackIndex: 0 },
-    { type: "add_feature", feature: plane },
+  const insert = featureOf(
+    editsFor({ features: [], rollbackIndex: 0 }, { type: "add_feature", feature: plane }),
   );
-  assert.equal(insert.feature.id, "f1");
+  assert.equal(insert.id, "f1");
   assert.throws(
     () =>
       editsFor(
@@ -304,16 +331,18 @@ test("a construct feature can be the first feature, and a later extrude does not
     { features, rollbackIndex: 4 },
     { type: "extrude_sketch", profile: "f4", distance: 2 },
   );
-  assert.equal(edits[0].feature.base, "f2");
+  assert.equal(featureOf(edits).base, "f2");
 });
 
 test("a primitive can be the first feature, and a fillet cannot", () => {
-  const empty = { features: [], rollback_index: 0 };
-  const [insert] = editsFor(empty, {
-    type: "add_feature",
-    feature: { type: "primitive", shape: "sphere", radius: 2 },
-  });
-  assert.equal(insert.feature.id, "f1");
+  const empty = { features: [], rollbackIndex: 0 };
+  const insert = featureOf(
+    editsFor(empty, {
+      type: "add_feature",
+      feature: { type: "primitive", shape: "sphere", radius: 2 },
+    }),
+  );
+  assert.equal(insert.id, "f1");
   assert.throws(
     () => editsFor(empty, { type: "add_feature", feature: { type: "fillet", radius: 1 } }),
     NO_PART_YET,

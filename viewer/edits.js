@@ -26,7 +26,13 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
   /**
    * One document edit for the daemon's apply_edit: {op, ...that op's fields}.
-   * @typedef {{ op: string, [field: string]: unknown }} Edit
+   * set_body passes on the fields the gesture gave.
+   * @typedef {{ op: "insert", feature: Feature }
+   *   | { op: "update", id: string, feature: Feature }
+   *   | { op: "delete", id: string }
+   *   | { op: "set_parameter", name: string, value: number | string | null }
+   *   | { op: "set_body", id: string, [field: string]: unknown }
+   *   | { op: "set_rollback", index: number }} Edit
    * @typedef {{ features: Feature[], rollbackIndex: number }} DocState
    * @typedef {{ sketch: string, bounded_by?: unknown, inside?: unknown }} Profile
    *
@@ -86,7 +92,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     const deletes = state.features
       .slice(kept.length)
       .reverse()
-      .map((feature) => ({ op: "delete", id: feature.id }));
+      .map((feature) => ({ op: /** @type {const} */ ("delete"), id: feature.id }));
     return { deletes, kept };
   }
 
@@ -146,7 +152,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     /// hiding is view state, sent as the daemon's set_visibility instead.
     set_body(_state, message) {
       require_(message, "id");
-      /** @type {Edit} */
+      /** @type {Extract<Edit, { op: "set_body" }>} */
       const edit = { op: "set_body", id: message.id };
       for (const name of /** @type {const} */ (["name", "color", "material"])) {
         if (name in message) {
@@ -296,7 +302,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
       const deletes = state.features
         .slice()
         .reverse()
-        .map((feature) => ({ op: "delete", id: feature.id }));
+        .map((feature) => ({ op: /** @type {const} */ ("delete"), id: feature.id }));
       return [...deletes, { op: "set_rollback", index: 0 }];
     },
   };
@@ -306,17 +312,20 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   /// when the gesture makes no sense against that state.
   /**
    * @param {DocState} state
-   * @param {Gesture} message
+   * @param {{ type: string, [field: string]: unknown }} message
    * @returns {Edit[]}
    */
   function editsFor(state, message) {
     if (!GESTURES.includes(message.type)) {
       fail(`unknown viewer command '${message.type}'`);
     }
-    // Each rule takes its own gesture; TypeScript cannot pair the two through
-    // the lookup, so the rule is read as one that takes any gesture.
-    const rule = /** @type {(state: DocState, message: Gesture) => Edit[]} */ (RULES[message.type]);
-    return rule(state, message);
+    // The message comes from another process, so it is read as the gesture its
+    // type names and each rule checks the fields it needs. TypeScript cannot
+    // pair a rule with its gesture through the lookup, so the rule is read as
+    // one that takes any gesture.
+    const gesture = /** @type {Gesture} */ (message);
+    const rule = /** @type {(state: DocState, message: Gesture) => Edit[]} */ (RULES[gesture.type]);
+    return rule(state, gesture);
   }
 
   const api = { editsFor, GESTURES, parameterValue };

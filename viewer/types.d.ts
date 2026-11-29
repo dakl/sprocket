@@ -149,6 +149,9 @@ interface OpSchema {
   required?: string[];
   properties?: Record<string, OpSchema>;
   description?: string;
+  /** Sent by the engine but not read: a field it shapes is edited as JSON. */
+  oneOf?: OpSchema[];
+  not?: OpSchema;
 }
 
 /** An arc's shape, before it is an entity of a sketch. */

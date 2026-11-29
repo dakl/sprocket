@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 require("../vendor/planegcs.js");
 const { solve, entityStates } = require("../sketch-solver.js");
+const { asArc, asCurve, asLine, must } = require("./support.js");
 
 const CANNOT_JOIN_LINE_AND = /cannot join a line and a line/;
 
@@ -11,15 +12,24 @@ test.before(async () => {
   gcs = await globalThis.Planegcs.createSolver();
 });
 
+/**
+ * @param {number | undefined} actual
+ * @param {number} expected
+ * @param {string} [message]
+ */
 const near = (actual, expected, message) =>
   assert.ok(
-    Math.abs(actual - expected) < 1e-6,
+    actual !== undefined && Math.abs(actual - expected) < 1e-6,
     `${message || ""} expected ${expected}, got ${actual}`,
   );
 const length = ([ax, ay], [bx, by]) => Math.hypot(bx - ax, by - ay);
 
 /// Four lines drawn roughly as a rectangle, joined at the corners and held
 /// horizontal and vertical. The corner coordinates are deliberately off.
+/**
+ * @param {Constraint[]} [extra]
+ * @returns {Sketch}
+ */
 function roughRectangle(extra = []) {
   return {
     entities: [
@@ -83,7 +93,7 @@ test("entityStates calls a fully constrained rectangle fixed and a loose one fre
   assert.deepEqual(Object.values(before.states), ["fixed", "fixed", "fixed", "fixed"]);
 
   const loose = entityStates(gcs, roughRectangle());
-  assert.ok(loose.dof > 0);
+  assert.ok(must(loose.dof) > 0);
   assert.deepEqual(Object.values(loose.states), ["free", "free", "free", "free"]);
 });
 
@@ -134,6 +144,7 @@ test("two dimensions that disagree are refused and the sketch is handed back unt
     { kind: "distance", a: "e1.p0", b: "e1.p1", value: 40 },
   ]);
   const solved = solve(gcs, sketch).sketch;
+  /** @type {Sketch} */
   const conflicting = {
     ...solved,
     constraints: [...solved.constraints, { kind: "distance", a: "e3.p0", b: "e3.p1", value: 55 }],
@@ -145,16 +156,18 @@ test("two dimensions that disagree are refused and the sketch is handed back unt
 });
 
 test("a radius dimension resizes a circle and a diameter does the same in halves", () => {
+  /** @type {Sketch} */
   const circle = {
     entities: [{ id: "e1", kind: "circle", c: [5, 5], r: 3 }],
     constraints: [{ kind: "diameter", e: "e1", value: 20 }],
   };
-  near(solve(gcs, circle).sketch.entities[0].r, 10);
+  near(asCurve(must(solve(gcs, circle)).sketch.entities[0]).r, 10);
   circle.constraints = [{ kind: "radius", e: "e1", value: 7 }];
-  near(solve(gcs, circle).sketch.entities[0].r, 7);
+  near(asCurve(must(solve(gcs, circle)).sketch.entities[0]).r, 7);
 });
 
 test("an arc keeps its ends on the circle when its radius changes", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [{ id: "e1", kind: "arc", c: [0, 0], r: 5, a0: 0, a1: Math.PI / 2 }],
     constraints: [
@@ -162,7 +175,7 @@ test("an arc keeps its ends on the circle when its radius changes", () => {
       { kind: "fix", e: "e1.c" },
     ],
   };
-  const [arc] = solve(gcs, sketch).sketch.entities;
+  const arc = asArc(solve(gcs, sketch).sketch.entities[0]);
   near(arc.r, 8);
   near(arc.c[0], 0);
   // The angles are free, so they may drift a little. What must hold is that
@@ -176,6 +189,7 @@ test("an arc keeps its ends on the circle when its radius changes", () => {
 });
 
 test("a line made tangent to a circle ends up one radius from its centre", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [-10, 6], p1: [10, 7] },
@@ -187,12 +201,13 @@ test("a line made tangent to a circle ends up one radius from its centre", () =>
     ],
   };
   const moved = solve(gcs, sketch).sketch;
-  const [a, b] = [moved.entities[0].p0, moved.entities[0].p1];
+  const [a, b] = [asLine(moved.entities[0]).p0, asLine(moved.entities[0]).p1];
   const distance = Math.abs((b[0] - a[0]) * a[1] - (b[1] - a[1]) * a[0]) / length(a, b);
   near(distance, 5);
 });
 
 test("parallel, perpendicular and equal do what they say", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [10, 0] },
@@ -206,13 +221,16 @@ test("parallel, perpendicular and equal do what they say", () => {
       { kind: "equal", a: "e1", b: "e2" },
     ],
   };
-  const [_e1, e2, e3] = solve(gcs, sketch).sketch.entities;
+  const { entities } = solve(gcs, sketch).sketch;
+  const e2 = asLine(entities[1]);
+  const e3 = asLine(entities[2]);
   near(e2.p1[1] - e2.p0[1], 0, "e2 is parallel to e1");
   near(length(e2.p0, e2.p1), 10, "e2 is as long as e1");
   near(e3.p1[0] - e3.p0[0], 0, "e3 is perpendicular to e1");
 });
 
 test("an angle dimension sets the angle between two lines, in degrees", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [10, 0] },
@@ -224,7 +242,7 @@ test("an angle dimension sets the angle between two lines, in degrees", () => {
       { kind: "angle", a: "e1", b: "e2", value: 60 },
     ],
   };
-  const [, e2] = solve(gcs, sketch).sketch.entities;
+  const e2 = asLine(solve(gcs, sketch).sketch.entities[1]);
   near(Math.atan2(e2.p1[1] - e2.p0[1], e2.p1[0] - e2.p0[0]), Math.PI / 3);
 });
 
@@ -235,6 +253,7 @@ test("solving twice on one solver gives the same answer and leaks nothing", () =
 });
 
 test("a constraint the solver cannot use is an error that says why", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [1, 0] },
@@ -246,6 +265,7 @@ test("a constraint the solver cannot use is an error that says why", () => {
 });
 
 test("fixing a circle holds its size as well as its centre", () => {
+  /** @type {Sketch} */
   const circle = {
     entities: [{ id: "e1", kind: "circle", c: [1, 2], r: 3 }],
     constraints: [{ kind: "fix", e: "e1" }],
@@ -270,6 +290,7 @@ test("a corner dragged where a dimension forbids stops at the nearest legal plac
 });
 
 test("point_on keeps a point on a line, a circle and an arc", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [10, 0] },
@@ -296,6 +317,7 @@ test("point_on keeps a point on a line, a circle and an arc", () => {
 });
 
 test("coincident with the origin pins a point to [0, 0], and the origin never moves", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [{ id: "e1", kind: "line", p0: [3, 4], p1: [20, 4] }],
     constraints: [{ kind: "coincident", a: "e1.p0", b: "origin" }],
@@ -312,16 +334,18 @@ test("coincident with the origin pins a point to [0, 0], and the origin never mo
 });
 
 test("a distance from the origin dimensions a point", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [{ id: "e1", kind: "circle", c: [3, 4], r: 2 }],
     constraints: [{ kind: "distance", a: "origin", b: "e1.c", value: 10 }],
   };
   const result = solve(gcs, sketch);
   assert.ok(result.ok);
-  near(length([0, 0], result.sketch.entities[0].c), 10);
+  near(length([0, 0], asCurve(result.sketch.entities[0]).c), 10);
 });
 
 test("point_on the sketch axes puts a point on the line through the origin, however far out", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [40, 3], p1: [50, 20] },
@@ -340,6 +364,7 @@ test("point_on the sketch axes puts a point on the line through the origin, howe
 });
 
 test("distance_x holds b's u at a's plus the value, and distance_y does the same in v", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [5, 5] },
@@ -358,6 +383,7 @@ test("distance_x holds b's u at a's plus the value, and distance_y does the same
 });
 
 test("a projected reference stays where its source put it, and a dimension to it moves the rest", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [-30, 0], p1: [-30, 20] },
@@ -394,6 +420,7 @@ test("a projected reference stays where its source put it, and a dimension to it
 });
 
 test("a dimension between two references, which cannot both move, is a conflict", () => {
+  /** @type {Sketch} */
   const sketch = {
     entities: [
       { id: "e1", kind: "line", p0: [0, 0], p1: [0, 5], reference: { sketch: "f1", entity: "e1" } },
