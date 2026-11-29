@@ -3,7 +3,7 @@
 // feature, is in construct.spec.js.)
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
-const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
+const { rpc, resetDocument, settled, cameraStill, regionPoint } = require("./helpers.js");
 
 const BOX = {
   features: [
@@ -27,11 +27,13 @@ test("Export saves the part as STL, 3MF or STEP, and the file is the part", asyn
   await page.locator("#tool-export").click();
   await page.screenshot({ path: info.outputPath("export-menu.png") });
   await page.keyboard.press("Escape");
-  for (const [label, check] of [
+  /** @type {[string, (bytes: Buffer) => void][]} */
+  const formats = [
     ["STL", (bytes) => expect(bytes.readUInt32LE(80)).toBe(12)], // a box is 12 triangles
     ["3MF", (bytes) => expect(bytes.subarray(0, 2).toString()).toBe("PK")],
     ["STEP", (bytes) => expect(bytes.subarray(0, 12).toString()).toBe("ISO-10303-21")],
-  ]) {
+  ];
+  for (const [label, check] of formats) {
     await page.locator("#tool-export").click();
     const downloading = page.waitForEvent("download");
     await page.locator("#context-menu button", { hasText: label }).click();
@@ -188,7 +190,7 @@ test("the sketch panel's offset box: type the offset, pick XY, and the part sits
   });
 
   // Extruding 5 from a plane 12 up gives a slab from z = 12 to 17.
-  const point = await page.evaluate(() => globalThis.__tcad.regionPoint("f1", 0));
+  const point = await regionPoint(page, "f1", 0);
   await page.mouse.click(point.x, point.y);
   await page.locator("#tool-extrude").click();
   await page.keyboard.type("5");

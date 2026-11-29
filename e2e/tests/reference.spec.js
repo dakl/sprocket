@@ -3,7 +3,7 @@
 // distance between the left edge of the outer rectangle and the left edge of
 // the inner one, and the gap holding when the outer sketch changes.
 const { test, expect } = require("@playwright/test");
-const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
+const { rpc, resetDocument, settled, cameraStill, screenPoint } = require("./helpers.js");
 
 const tool = (page, name) => page.locator(`#sketch-draw-panel [data-tool="${name}"]`);
 const sketchState = (page) => page.evaluate(() => globalThis.__tcad.sketch);
@@ -325,7 +325,7 @@ async function sketchOnTopOfBox(page, request) {
 
   const { faces, edges } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);
   await page.locator("#tool-sketch").click();
@@ -346,7 +346,7 @@ test("an edge of the part can be projected, and the gap to it follows when the p
     (edge) => edge.centre[0] === 0 && edge.centre[1] === 10 && edge.centre[2] === 10,
   );
   expect(back).toBeGreaterThanOrEqual(0);
-  const onScreen = await page.evaluate((edge) => globalThis.__tcad.screenPointOf({ edge }), back);
+  const onScreen = await screenPoint(page, { edge: back });
   expect(onScreen.visible).toBe(true);
   const projected = await project(page, onScreen);
   expect(projected.reference.feature).toBe("f2");

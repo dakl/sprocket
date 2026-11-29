@@ -5,7 +5,7 @@
 // change to the camera or the panel does not break them. Every assertion on the
 // resulting part is the engine's own measurement, never the viewer's.
 const { test, expect } = require("@playwright/test");
-const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
+const { rpc, resetDocument, settled, cameraStill, screenPoint } = require("./helpers.js");
 
 const EMPTY = { features: [], rollback_index: 0 };
 
@@ -719,7 +719,7 @@ test("pick a face, press Sketch: the sketch sits on that face and follows it whe
 
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);
   await page.locator("#tool-sketch").click();

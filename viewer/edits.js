@@ -24,10 +24,41 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     "new_document",
   ];
 
+  /**
+   * One document edit for the daemon's apply_edit: {op, ...that op's fields}.
+   * @typedef {{ op: string, [field: string]: unknown }} Edit
+   * @typedef {{ features: Feature[], rollbackIndex: number }} DocState
+   * @typedef {{ sketch: string, bounded_by?: unknown, inside?: unknown }} Profile
+   *
+   * A gesture as the app or the page sends it. Each rule still checks the
+   * fields it needs: the sender is another process.
+   * @typedef {{ type: "set_parameter", name: string, value?: number | string | null }} SetParameter
+   * @typedef {{ type: "set_body", id: string, name?: string, color?: string | null, material?: string | null }} SetBody
+   * @typedef {{ type: "set_rollback", index: number }} SetRollback
+   * @typedef {{ type: "extrude_face", distance: number | string, face?: unknown, point?: Vec3, normal?: Vec3 }} ExtrudeFace
+   * @typedef {{ type: "add_sketch", plane: unknown, entities?: Entity[], constraints?: Constraint[], polygon?: Uv[] }} AddSketch
+   * @typedef {{ type: "extrude_sketch", distance: number | string, profile?: string, profiles?: Profile[] }} ExtrudeSketch
+   * @typedef {{ type: "add_feature", feature: NewFeature }} AddFeature
+   * @typedef {{ type: "update_sketch", id: string, polygon: Uv[] }} UpdateSketch
+   * @typedef {{ type: "update_sketch_entities", id: string, entities: Entity[], constraints?: Constraint[] }} UpdateSketchEntities
+   * @typedef {{ type: "update_feature", id: string, feature: Feature }} UpdateFeature
+   * @typedef {{ type: "new_document" }} NewDocument
+   * @typedef {SetParameter | SetBody | SetRollback | ExtrudeFace | AddSketch | ExtrudeSketch
+   *   | AddFeature | UpdateSketch | UpdateSketchEntities | UpdateFeature | NewDocument} Gesture
+   */
+
+  /**
+   * @param {string} message
+   * @returns {never}
+   */
   function fail(message) {
     throw new Error(message);
   }
 
+  /**
+   * @param {{ type: string }} message
+   * @param {...string} keys
+   */
   function require_(message, ...keys) {
     const missing = keys.filter((key) => !(key in message));
     if (missing.length > 0) {
@@ -36,6 +67,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   }
 
   /// `f<n>`, counting on from the features that remain, skipping any id in use.
+  /** @param {Feature[]} kept */
   function newId(kept) {
     const used = new Set(kept.map((feature) => feature.id));
     let number = kept.length + 1;
@@ -48,6 +80,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   /// Building on top of a rolled-back part discards what was rolled back: replay
   /// only ever runs a prefix, so a hidden tail cannot sit in front of a live
   /// feature. Deleting from the end keeps every delete free of dependants.
+  /** @param {DocState} state */
   function dropRolledBackTail(state) {
     const kept = state.features.slice(0, state.rollbackIndex);
     const deletes = state.features
@@ -63,13 +96,9 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   // A plane, an axis and a point build no solid either.
   const NOT_SOLIDS = ["sketch", "plane", "axis", "point"];
 
+  /** @param {Feature[]} features */
   function lastSolidId(features) {
-    for (let index = features.length - 1; index >= 0; index -= 1) {
-      if (!NOT_SOLIDS.includes(features[index].type)) {
-        return features[index].id;
-      }
-    }
-    return null;
+    return features.findLast((feature) => !NOT_SOLIDS.includes(feature.type))?.id ?? null;
   }
 
   const NUMBER = EDITS_NUMBER;
@@ -77,6 +106,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   /// What a parameter box holds, as the document stores it: a number, or an
   /// "=expression" over the other parameters. A bare expression such as
   /// "width * 2" is taken as one, so the "=" is optional to type.
+  /** @param {unknown} text */
   function parameterValue(text) {
     const trimmed = String(text).trim();
     if (!trimmed || trimmed === "=") {
@@ -88,6 +118,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     return trimmed.startsWith("=") ? trimmed : `=${trimmed}`;
   }
 
+  /** @type {{ [K in Gesture["type"]]: (state: DocState, message: Extract<Gesture, { type: K }>) => Edit[] }} */
   const RULES = {
     /// Sets a named parameter, or removes it when `value` is null. `value` is
     /// what was typed: a number, or an expression with or without its "=".
@@ -115,8 +146,9 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     /// hiding is view state, sent as the daemon's set_visibility instead.
     set_body(_state, message) {
       require_(message, "id");
+      /** @type {Edit} */
       const edit = { op: "set_body", id: message.id };
-      for (const name of ["name", "color", "material"]) {
+      for (const name of /** @type {const} */ (["name", "color", "material"])) {
         if (name in message) {
           edit[name] = message[name];
         }
@@ -145,13 +177,14 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
         require_(message, "point", "normal");
       }
       const { deletes, kept } = dropRolledBackTail(state);
-      if (kept.length === 0) {
-        fail("there is no part to push or pull yet");
+      const last = kept.at(-1);
+      if (!last) {
+        return fail("there is no part to push or pull yet");
       }
       const feature = {
         id: newId(kept),
         type: "extrude_face",
-        base: kept.at(-1).id,
+        base: last.id,
         face: message.face || {
           from: "part",
           select: [
@@ -194,6 +227,7 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
           fail(`unknown sketch id '${id}'`);
         }
       }
+      /** @type {Feature} */
       const feature = { id: newId(kept), type: "extrude", distance: message.distance };
       if (message.profiles) {
         feature.profiles = message.profiles;
@@ -270,11 +304,19 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
   /// The edits for one gesture. `state` is {features, rollbackIndex}: the
   /// document as the viewer last loaded it. Throws an Error with the reason
   /// when the gesture makes no sense against that state.
+  /**
+   * @param {DocState} state
+   * @param {Gesture} message
+   * @returns {Edit[]}
+   */
   function editsFor(state, message) {
     if (!GESTURES.includes(message.type)) {
       fail(`unknown viewer command '${message.type}'`);
     }
-    return RULES[message.type](state, message);
+    // Each rule takes its own gesture; TypeScript cannot pair the two through
+    // the lookup, so the rule is read as one that takes any gesture.
+    const rule = /** @type {(state: DocState, message: Gesture) => Edit[]} */ (RULES[message.type]);
+    return rule(state, message);
   }
 
   const api = { editsFor, GESTURES, parameterValue };

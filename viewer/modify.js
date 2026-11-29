@@ -4,7 +4,35 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
 // its values make. Pure functions with no DOM, so viewer/test/modify.test.js
 // runs them under node. index.html draws the fields and sends the feature.
 ((root) => {
+  /** @param {number} value */
   const POSITIVE = (value) => Number.isFinite(value) && value > 0;
+
+  /**
+   * One field on a tool's panel.
+   * @typedef {{
+   *   name: string, label: string, type: string, value: unknown, options?: string[],
+   *   dynamic?: boolean, signed?: boolean, anyNumber?: boolean, integer?: boolean, min?: number,
+   *   showWhen?: Record<string, unknown[]>, hideWhen?: Record<string, unknown>,
+   *   onlyWithFace?: boolean,
+   * }} ToolField
+   * @typedef {{ title: string, fields: ToolField[] }} Tool
+   * @typedef {Record<string, unknown>} Values What the panel's fields hold, by name.
+   * @typedef {{ value: unknown, label: string }} Option
+   * @typedef {{
+   *   base?: unknown, tool?: unknown, edges?: unknown, faces?: unknown, face?: unknown,
+   *   open?: unknown, axis?: unknown, profile?: unknown, point?: number[], normal?: number[],
+   *   choices?: Record<string, Record<string, unknown>>,
+   * }} Target What a tool builds on and what was picked, already turned into selectors.
+   * @typedef {{
+   *   box?: number[], face?: number[], diameter?: number, at?: number[],
+   *   options?: Record<string, Option[]>,
+   * }} Scale What starting values are sized from.
+   * @typedef {{
+   *   values: Values, target: Target, number: (name: string) => number,
+   *   choice: (name: string) => unknown, into: unknown, mode: { mode?: string },
+   * }} Panel
+   * @typedef {NewFeature | { error: string }} Built
+   */
 
   // `showWhen` names another field's value that must hold for this one to show.
   // A `dynamic` select has its choices made when the tool opens, from what the
@@ -218,14 +246,17 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   /** @typedef {ThreadFit & {type: string, base: unknown, face: unknown, length?: number, offset?: number, from_end?: boolean}} ThreadFeature */
   /** @typedef {{type: string, base: unknown, points: number[][], direction: number[], kind: string, diameter?: number, thread?: ThreadFit, through?: boolean, depth?: number, head_diameter?: number, head_depth?: number, head_angle?: number}} HoleFeature */
   /// {designation, pitch?} for a Size choice: a fine one carries its pitch.
-  /** @param {string} choice @returns {ThreadFit} */
+  /**
+   * @param {unknown} choice
+   * @returns {ThreadFit}
+   */
   function threadChoice(choice) {
     const [designation = "", pitch] = String(choice).split("x");
     return pitch ? { designation, pitch: Number(pitch) } : { designation };
   }
   /// The thread fields a thread op and a tapped hole share: length, offset and the
   /// end it runs from are the thread op's own.
-  /** @type {(prefix: string, showWhen?: Record<string, unknown[]>) => Array<Record<string, unknown>>} */
+  /** @type {(prefix: string, showWhen?: Record<string, unknown[]>) => ToolField[]} */
   const THREAD_FIT_FIELDS = (prefix, showWhen) => [
     {
       name: `${prefix}hand`,
@@ -260,7 +291,12 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     },
   ];
   /// The thread fields from the panel's values and Size `choice`, without the defaults.
-  /** @param {Record<string, any>} values @param {string} prefix @param {string} choice @returns {ThreadFit} */
+  /**
+   * @param {Values} values
+   * @param {string} prefix
+   * @param {unknown} choice
+   * @returns {ThreadFit}
+   */
   function threadFit(values, prefix, choice) {
     const fit = threadChoice(choice);
     if (values[`${prefix}hand`] === "left") {
@@ -273,13 +309,13 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
         fit.clearance = clearance;
       }
       if (values[`${prefix}ends`] !== "auto") {
-        fit.ends = values[`${prefix}ends`];
+        fit.ends = String(values[`${prefix}ends`]);
       }
     }
     return fit;
   }
   // A tapped hole: Size replaces Diameter, which becomes the tap drill.
-  /** @type {Array<Record<string, unknown>>} */ (TOOLS.hole.fields).push(
+  /** @type {ToolField[]} */ (TOOLS.hole.fields).push(
     { name: "tapped", label: "Tapped", type: "checkbox", value: false },
     {
       name: "tap_size",
@@ -426,7 +462,23 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     },
   });
 
+  /** Every tool by kind, as one table. */
+  const TOOL_TABLE = /** @type {Record<string, Tool>} */ (TOOLS);
+
+  /**
+   * @param {string} kind
+   * @returns {Tool}
+   */
+  function toolOf(kind) {
+    const tool = Object.hasOwn(TOOL_TABLE, kind) ? TOOL_TABLE[kind] : undefined;
+    if (!tool) {
+      throw new Error(`unknown tool ${kind}`);
+    }
+    return tool;
+  }
+
   // The sizes the engine reads for each primitive shape.
+  /** @type {Record<string, string[]>} */
   const PRIMITIVE_SIZES = {
     box: ["width", "depth", "height"],
     cylinder: ["radius", "height"],
@@ -438,15 +490,17 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   /// The smallest ISO size a cylinder of `diameter` mm can take: a hole fits
   /// sizes from its diameter up to 1.25 pitch over, a shaft up to half a pitch
   /// over, so the first nominal at or above the diameter suits both. M3 when unknown.
+  /** @param {number} diameter */
   function threadSize(diameter) {
     if (!POSITIVE(diameter)) {
       return "M3";
     }
-    const found = ISO_SIZES.find(([, nominal]) => nominal >= diameter - 1e-3);
-    return found ? found[0] : ISO_SIZES.at(-1)[0];
+    const found = ISO_SIZES.find(([, nominal]) => nominal >= diameter - 1e-3) ?? ISO_SIZES.at(-1);
+    return found ? found[0] : "M3";
   }
 
   /// `base` and `mode` for a feature whose "Into" is a body, nothing for a new body.
+  /** @param {Values} values */
   function intoFields(values) {
     if (values.into === "new") {
       return {};
@@ -458,6 +512,10 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   const CONSTRUCT_KINDS = ["plane", "axis", "point"];
 
   /// Whether `field` is on the panel for `values`.
+  /**
+   * @param {ToolField} field
+   * @param {Values} values
+   */
   function visible(field, values) {
     const shown = Object.entries(field.showWhen || {}).every(([name, allowed]) =>
       allowed.includes(values[name]),
@@ -469,6 +527,7 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   }
 
   /// "2", "2.5" or "2.5 mm" as a number, NaN for anything else.
+  /** @param {unknown} text */
   function parseNumber(text) {
     const cleaned = String(text).trim().replace(MODIFY_MM_SUFFIX, "");
     return cleaned === "" ? Number.NaN : Number(cleaned);
@@ -476,6 +535,10 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
 
   /// A size rounded to a figure a person would type: a tenth below 2 mm, half
   /// a millimetre below 20, a millimetre above. `fallback` when it is not a size.
+  /**
+   * @param {number} value
+   * @param {unknown} fallback
+   */
   function nice(value, fallback) {
     if (!POSITIVE(value)) {
       return fallback;
@@ -495,29 +558,39 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   /// Fillet and chamfer: 5% of the smallest box side. Shell: 8%. Hole: 15% of
   /// the face's smaller side, with its depth and head sized from the diameter
   /// in the proportions of the fixed 4 / 5 / 8 / 3.
+  /**
+   * @param {string} kind
+   * @param {Scale} [scale]
+   * @returns {Values}
+   */
   function defaults(kind, scale) {
-    const values = Object.fromEntries(TOOLS[kind].fields.map((field) => [field.name, field.value]));
+    const { fields } = toolOf(kind);
+    /** @type {Values} */
+    const values = Object.fromEntries(fields.map((field) => [field.name, field.value]));
     // A dynamic choice starts on the first one offered, unless it names its own default.
-    for (const field of TOOLS[kind].fields) {
-      const offered = scale?.options?.[field.name];
+    for (const field of fields) {
+      const [first] = scale?.options?.[field.name] ?? [];
       if (
         field.dynamic &&
-        offered?.length &&
-        !offered.some((item) => item.value === values[field.name])
+        first &&
+        !scale?.options?.[field.name]?.some((item) => item.value === values[field.name])
       ) {
-        values[field.name] = offered[0].value;
+        values[field.name] = first.value;
       }
     }
-    if (scale && Object.hasOwn(SIZED, kind)) {
-      SIZED[kind](values, scale);
+    const size = Object.hasOwn(SIZED, kind) ? SIZED[kind] : undefined;
+    if (scale && size) {
+      size(values, scale);
     }
     return values;
   }
 
+  /** @param {Scale} scale */
   const smallestSide = (scale) =>
     scale.box ? Math.min(...scale.box.filter(POSITIVE)) : Number.NaN;
 
   /// For each tool that sizes itself to the part, how it changes `values`.
+  /** @type {Record<string, (values: Values, scale: Scale) => void>} */
   const SIZED = {
     thread: (values, scale) => {
       if (scale.diameter) {
@@ -547,7 +620,7 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
       if (!scale.face) {
         return;
       }
-      const diameter = nice(Math.min(...scale.face) * 0.15, values.diameter);
+      const diameter = Number(nice(Math.min(...scale.face) * 0.15, values.diameter));
       values.diameter = diameter;
       values.depth = nice(diameter * 1.25, values.depth);
       values.head_diameter = nice(diameter * 2, values.head_diameter);
@@ -559,42 +632,59 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   /// The feature (without an id) for `kind` from the panel's `values`, or
   /// {error}. `target` is {base, edges?, open?, point?, normal?}: the feature
   /// it builds on and what was picked, already turned into selectors.
+  /**
+   * @param {string} kind
+   * @param {Values} values
+   * @param {Target} target
+   * @returns {Built}
+   */
   function featureFor(kind, values, target) {
-    for (const field of TOOLS[kind].fields) {
+    for (const field of toolOf(kind).fields) {
       const error = field.type === "number" && visible(field, values) && numberError(field, values);
       if (error) {
         return { error };
       }
     }
-    if (!Object.hasOwn(BUILDERS, kind)) {
+    const build = Object.hasOwn(BUILDERS, kind) ? BUILDERS[kind] : undefined;
+    if (!build) {
       return { error: `unknown tool ${kind}` };
     }
     // Mirror and the patterns act on the picked body's solid. "Into" is the body the copies join or are cut from.
+    /** @type {Panel} */
     const panel = {
       values,
       target,
       number: (name) => parseNumber(values[name]),
       choice: (name) => {
-        const found = target.choices?.[name]?.[values[name]];
+        const found = target.choices?.[name]?.[String(values[name])];
         return found === undefined ? null : found;
       },
       into: values.into === "same" ? target.tool : values.into,
       mode: values.into !== "same" && values.mode === "cut" ? { mode: "cut" } : {},
     };
-    return BUILDERS[kind](panel);
+    return build(panel);
   }
 
   /// What is wrong with a number field's text, or null when it will do.
+  /**
+   * @param {ToolField} field
+   * @param {Values} values
+   */
   function numberError(field, values) {
     const [ok, message] = numberRule(field, parseNumber(values[field.name]));
     return ok ? null : message;
   }
 
   /// [whether `value` suits `field`, the message when it does not].
+  /**
+   * @param {ToolField} field
+   * @param {number} value
+   * @returns {[boolean, string]}
+   */
   function numberRule(field, value) {
     if (field.integer) {
       return [
-        Number.isInteger(value) && value >= field.min,
+        Number.isInteger(value) && value >= (field.min ?? 0),
         `${field.label} must be a whole number, at least ${field.min}`,
       ];
     }
@@ -607,9 +697,17 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     return [POSITIVE(value), `${field.label} must be a number above 0`];
   }
 
+  /** @param {number} value */
   const rounded = (value) => Math.round(value * 1e4) / 1e4;
 
   /// A choice the panel needs, or {error} with `message` when it has none.
+  /**
+   * @param {Panel} panel
+   * @param {string} name
+   * @param {string} message
+   * @param {(picked: unknown) => Built} build
+   * @returns {Built}
+   */
   function required(panel, name, message, build) {
     const picked = panel.choice(name);
     return picked === null ? { error: message } : build(picked);
@@ -617,6 +715,7 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
 
   /// For each tool, its feature from the panel: {values, target, number(name),
   /// choice(name), into, mode}. Or {error}.
+  /** @type {Record<string, (panel: Panel) => Built>} */
   const BUILDERS = {
     primitive: primitiveFeature,
     move: moveFeature,
@@ -645,6 +744,7 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
       };
     },
     shell: ({ values, target, number }) => {
+      /** @type {NewFeature} */
       const feature = { type: "shell", base: target.base, thickness: number("thickness") };
       if (target.open && !values.closed) {
         feature.open = target.open;
@@ -673,7 +773,9 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
       if (values.target === values.tool) {
         return { error: "Target and tool must be different bodies" };
       }
-      const operation = { join: "union", cut: "subtract", intersect: "intersect" }[values.mode];
+      /** @type {Record<string, string>} */
+      const operations = { join: "union", cut: "subtract", intersect: "intersect" };
+      const operation = operations[String(values.mode)];
       return { type: "boolean", operation, base: values.target, tool: values.tool };
     },
     draft: (panel) => {
@@ -731,8 +833,14 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     circular: circularFeature,
   };
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function primitiveFeature({ values, number, choice }) {
-    const feature = { type: "primitive", shape: values.shape };
+    const shape = String(values.shape);
+    /** @type {NewFeature} */
+    const feature = { type: "primitive", shape };
     const plane = choice("plane");
     if (plane !== null && plane !== "XY") {
       feature.plane = plane;
@@ -740,30 +848,39 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     if (number("x") !== 0 || number("y") !== 0) {
       feature.at = [number("x"), number("y")];
     }
-    for (const name of PRIMITIVE_SIZES[values.shape]) {
+    for (const name of PRIMITIVE_SIZES[shape] ?? []) {
       feature[name] = number(name);
     }
-    const error = primitiveError(values.shape, feature);
+    const error = primitiveError(shape, feature);
     if (error) {
       return { error };
     }
     // A cone that comes to a point leaves out its top radius.
     const { top_radius: topRadius, ...rest } = feature;
-    const sized = values.shape === "cone" && topRadius === 0 ? rest : feature;
+    const sized = shape === "cone" && topRadius === 0 ? rest : feature;
     return { ...sized, ...intoFields(values) };
   }
 
+  /**
+   * @param {string} shape
+   * @param {NewFeature} feature
+   */
   function primitiveError(shape, feature) {
-    if (shape === "cone" && !(feature.top_radius >= 0)) {
+    if (shape === "cone" && !(Number(feature.top_radius) >= 0)) {
       return "Top radius must be 0 or more";
     }
-    if (shape === "torus" && feature.minor_radius >= feature.major_radius) {
+    if (shape === "torus" && Number(feature.minor_radius) >= Number(feature.major_radius)) {
       return "Tube radius must be smaller than the ring radius";
     }
     return null;
   }
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function moveFeature({ values, target, number, choice }) {
+    /** @type {NewFeature} */
     const feature = { type: "move", [values.copy ? "tool" : "base"]: target.tool };
     const shift = ["dx", "dy", "dz"].map(number);
     if (shift.some((value) => value !== 0)) {
@@ -778,14 +895,22 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     return feature;
   }
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function holeFeature({ values, target, number }) {
+    const { point, normal } = target;
+    if (!(point && normal)) {
+      return { error: "Pick a face for the hole" };
+    }
     /** @type {HoleFeature} */
     const feature = {
       type: "hole",
       base: target.base,
-      points: [target.point.map((value) => Math.round(value * 1e4) / 1e4)],
-      direction: target.normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
-      kind: values.kind,
+      points: [point.map((value) => Math.round(value * 1e4) / 1e4)],
+      direction: normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
+      kind: String(values.kind),
     };
     // A tapped hole's head must clear the thread, not just the tap drill.
     let bore = number("diameter");
@@ -804,6 +929,13 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
   }
 
   /// A counterbored or countersunk hole's head, or {error} when it does not clear `bore`.
+  /**
+   * @param {HoleFeature} feature
+   * @param {Values} values
+   * @param {(name: string) => number} number
+   * @param {number} bore
+   * @returns {Built}
+   */
   function withHead(feature, values, number, bore) {
     feature.head_diameter = number("head_diameter");
     if (feature.head_diameter <= bore) {
@@ -821,6 +953,10 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     return feature;
   }
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function threadFeature({ values, target, number }) {
     /** @type {ThreadFeature} */
     const feature = {
@@ -845,6 +981,10 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     return feature;
   }
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function loftFeature({ values }) {
     const sections = [values.first, values.second, values.third].filter(
       (id) => id && id !== "none",
@@ -863,6 +1003,10 @@ const MODIFY_MM_SUFFIX = /\s*mm$/i;
     };
   }
 
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
   function circularFeature(panel) {
     return required(panel, "axis", "Pick the axis", (axis) => {
       const angle = panel.number("angle");

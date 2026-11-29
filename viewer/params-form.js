@@ -11,6 +11,19 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   // something to edit in place.
   const HIDDEN = new Set(["id", "type"]);
 
+  /**
+   * @typedef {"select" | "number" | "text" | "checkbox" | "json"} FieldKind
+   * @typedef {{
+   *   name: string, kind: FieldKind, required: boolean, description: string,
+   *   options: unknown[] | null, value: unknown,
+   * }} Field
+   * @typedef {{ value: unknown } | { remove: true } | { error: string }} Parsed
+   */
+
+  /**
+   * @param {OpSchema} schema
+   * @returns {FieldKind | null}
+   */
   function kindOf(schema) {
     if (schema.const !== undefined) {
       return null;
@@ -35,8 +48,13 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   /// An optional object or array is shown only when the feature already has
   /// it. A sketch's rect, polygon and circle are alternatives, and offering all
   /// three would invite a document the schema rejects.
+  /**
+   * @param {OpSchema} schema
+   * @param {Feature} feature
+   */
   function fieldsFor(schema, feature) {
     const required = new Set(schema.required || []);
+    /** @type {Field[]} */
     const fields = [];
     for (const [name, property] of Object.entries(schema.properties || {})) {
       const kind = shownKind(name, property, required.has(name), feature);
@@ -55,6 +73,12 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   }
 
   /// The kind of field to show for one property, or null to leave it out.
+  /**
+   * @param {string} name
+   * @param {OpSchema} property
+   * @param {boolean} required
+   * @param {Feature} feature
+   */
   function shownKind(name, property, required, feature) {
     if (HIDDEN.has(name)) {
       return null;
@@ -67,6 +91,7 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   }
 
   /// The text a field starts with.
+  /** @param {Field} field */
   function textOf(field) {
     if (field.value === undefined) {
       return "";
@@ -82,6 +107,11 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   ///
   /// A number field also takes "=expression" over the document's parameters,
   /// which the engine resolves, so it stays a string here.
+  /**
+   * @param {Field} field
+   * @param {string} text
+   * @returns {Parsed}
+   */
   function parseField(field, text) {
     const trimmed = text.trim();
     if (trimmed === "" && field.kind !== "checkbox") {
@@ -99,6 +129,11 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
     return { value: trimmed };
   }
 
+  /**
+   * @param {Field} field
+   * @param {string} trimmed
+   * @returns {Parsed}
+   */
   function parseNumber(field, trimmed) {
     if (trimmed.startsWith("=")) {
       return { value: trimmed };
@@ -109,6 +144,11 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
       : { error: `${field.name} must be a number` };
   }
 
+  /**
+   * @param {Field} field
+   * @param {string} trimmed
+   * @returns {Parsed}
+   */
   function parseJson(field, trimmed) {
     try {
       return { value: JSON.parse(trimmed) };
@@ -123,6 +163,12 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   }
 
   /// A copy of `feature` with one field changed. Returns {feature} or {error}.
+  /**
+   * @param {Feature} feature
+   * @param {Field} field
+   * @param {string} text
+   * @returns {{ feature: Feature } | { error: string }}
+   */
   function applyField(feature, field, text) {
     const parsed = parseField(field, text);
     if ("error" in parsed) {
@@ -130,7 +176,8 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
     }
     if ("remove" in parsed) {
       const { [field.name]: _removed, ...rest } = feature;
-      return { feature: rest };
+      // A field is never the id or the type (HIDDEN), so both survive the removal.
+      return { feature: { ...rest, id: feature.id, type: feature.type } };
     }
     return { feature: { ...feature, [field.name]: parsed.value } };
   }
@@ -138,6 +185,13 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   /// Draws the form into `container`. `onCommit(feature)` is called with the
   /// whole edited feature, and returns a promise that rejects with an Error
   /// whose message is shown under the form.
+  /**
+   * @param {HTMLElement} container
+   * @param {{
+   *   schema: OpSchema, feature: Feature,
+   *   onCommit: (feature: Feature) => Promise<unknown>, onClose: () => void,
+   * }} options
+   */
   function render(container, { schema, feature, onCommit, onClose }) {
     const doc = container.ownerDocument;
     container.innerHTML = "";
@@ -163,14 +217,17 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
 
       const input = inputFor(doc, field);
       input.addEventListener("change", () => {
-        const text = field.kind === "checkbox" ? String(input.checked) : input.value;
+        const text =
+          input instanceof HTMLInputElement && input.type === "checkbox"
+            ? String(input.checked)
+            : input.value;
         const result = applyField(feature, field, text);
-        if (result.error) {
+        if ("error" in result) {
           errorEl.textContent = result.error;
           return;
         }
         errorEl.textContent = "";
-        onCommit(result.feature).catch((error) => {
+        onCommit(result.feature).catch((/** @type {Error} */ error) => {
           errorEl.textContent = error.message;
         });
       });
@@ -182,6 +239,11 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   }
 
   /// The form's title row: the feature's id and type, and a close button.
+  /**
+   * @param {Document} doc
+   * @param {Feature} feature
+   * @param {() => void} onClose
+   */
   function header(doc, feature, onClose) {
     const row = doc.createElement("div");
     row.className = "properties-header";
@@ -197,11 +259,16 @@ const PARAMS_FORM_WORD = /^[A-Za-z_]+$/;
   }
 
   /// The input element for one field, filled with its current value.
+  /**
+   * @param {Document} doc
+   * @param {Field} field
+   * @returns {HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement}
+   */
   function inputFor(doc, field) {
     let input;
     if (field.kind === "select") {
       input = doc.createElement("select");
-      for (const option of field.options) {
+      for (const option of field.options ?? []) {
         const item = doc.createElement("option");
         item.value = String(option);
         item.textContent = String(option);

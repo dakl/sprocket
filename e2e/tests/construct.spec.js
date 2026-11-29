@@ -1,7 +1,7 @@
 // Construct features and the body tools: Offset plane, Axis, Point, Mirror,
 // Linear and Circular pattern, and Combine, each driven from the toolbar.
 const { test, expect } = require("@playwright/test");
-const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
+const { rpc, resetDocument, settled, cameraStill, screenPoint } = require("./helpers.js");
 
 const SLOW = { timeout: 15_000 };
 
@@ -108,7 +108,7 @@ test("Offset plane adds a plane feature, draws it, and a sketch can start on it"
     .poll(() => page.evaluate(() => globalThis.__tcad.constructs.map((item) => item.kind)))
     .toEqual(["plane"]);
   // XZ's normal is -Y in this engine: the plane sits 25 mm out along it.
-  const drawn = (await page.evaluate(() => globalThis.__tcad.constructs))[0].info;
+  const drawn = (await page.evaluate(() => globalThis.__tcad.constructs))[0]?.info;
   expect(Math.abs(drawn.origin[1])).toBeCloseTo(25, 6);
   await expect(page.locator("#browser-tree")).toContainText("f1 (plane)");
   await page.screenshot({ path: info.outputPath("offset-plane.png") });
@@ -128,7 +128,7 @@ test("Offset plane from a picked face starts on that face and follows it", async
   await open(page, request, { features: BOX_AND_PEG.features.slice(0, 2), rollback_index: 2 });
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);
   await page.locator("#tool-offset-plane").click();
@@ -146,7 +146,7 @@ test("Offset plane from a picked face starts on that face and follows it", async
   const plane = (await features(request)).at(2);
   expect(plane.plane.feature).toBe("f2");
   expect(plane.plane.face.select).toBeDefined();
-  expect((await page.evaluate(() => globalThis.__tcad.constructs))[0].info.origin[2]).toBeCloseTo(
+  expect((await page.evaluate(() => globalThis.__tcad.constructs))[0]?.info.origin[2]).toBeCloseTo(
     15,
     6,
   );
@@ -175,7 +175,7 @@ test("Axis names a round face's axis, and a circular pattern can use it by name"
     .map((face, index) => ({ face, index }))
     .filter(({ face }) => face.kind === "CYLINDER")
     .sort((a, b) => b.face.area - a.face.area)[0].index;
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), wall);
+  const point = await screenPoint(page, { face: wall });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(wall);
   await expect(page.locator("#tool-axis")).toBeEnabled();
@@ -185,7 +185,7 @@ test("Axis names a round face's axis, and a circular pattern can use it by name"
   const axis = (await features(request)).at(4);
   expect(axis).toMatchObject({ id: "f5", type: "axis" });
   expect(axis.axis.base).toBe("f2");
-  const drawn = (await page.evaluate(() => globalThis.__tcad.constructs))[0].info;
+  const drawn = (await page.evaluate(() => globalThis.__tcad.constructs))[0]?.info;
   expect(drawn.origin.slice(0, 2)).toEqual([0, 0]);
 
   // Pattern the small pin about that axis by name: f4 is the pin's body and f2 the post.
@@ -216,7 +216,7 @@ test("Point fills in a picked face's centre and adds a point feature", async ({
   await open(page, request, { features: BOX_AND_PEG.features.slice(0, 2), rollback_index: 2 });
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);
   await page.locator("#tool-point").click();

@@ -4,7 +4,13 @@
     "lib": ["es2023", "dom"],
     "module": "nodenext",
     "types": ["node"],
-    "typeRoots": ["../node_modules/@types"]
+    "typeRoots": ["../node_modules/@types"],
+    // The specs read engine replies and viewer state as dynamic JSON, and a
+    // callback over such a value gets no type to infer from, so every
+    // `(entity) => ...` would need its own JSDoc. Tests are checked like the
+    // engine's tests: a real type error still fails, an untyped parameter does
+    // not. Daniel's call for tests, 2026-11-29.
+    "noImplicitAny": false
   },
-  "include": ["*.js", "tests/*.js"]
+  "include": ["*.js", "tests/*.js", "globals.d.ts"]
 }

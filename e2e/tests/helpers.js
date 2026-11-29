@@ -38,4 +38,31 @@ async function cameraStill(page) {
   await page.waitForFunction(() => !globalThis.__tcad.cameraMoving);
 }
 
-module.exports = { rpc, resetDocument, settled, cameraStill };
+/// Where face or edge `target` is on screen, and whether a click there lands on
+/// it. Fails the test when the viewer has no such face or edge.
+/// @param {import("@playwright/test").Page} page
+/// @param {{ face?: number, edge?: number }} target
+async function screenPoint(page, target) {
+  const point = await page.evaluate((which) => globalThis.__tcad.screenPointOf(which), target);
+  if (!point) {
+    throw new Error(`the viewer draws nothing for ${JSON.stringify(target)}`);
+  }
+  return point;
+}
+
+/// Where region `index` of sketch `sketchId` is on screen. Fails the test when there is none.
+/// @param {import("@playwright/test").Page} page
+/// @param {string} sketchId
+/// @param {number} index
+async function regionPoint(page, sketchId, index) {
+  const point = await page.evaluate(
+    ([id, at]) => globalThis.__tcad.regionPoint(id, at),
+    /** @type {[string, number]} */ ([sketchId, index]),
+  );
+  if (!point) {
+    throw new Error(`sketch ${sketchId} has no region ${index} on screen`);
+  }
+  return point;
+}
+
+module.exports = { rpc, resetDocument, settled, cameraStill, screenPoint, regionPoint };

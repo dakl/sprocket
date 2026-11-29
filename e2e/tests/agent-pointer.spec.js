@@ -3,7 +3,7 @@
 // it a picture. In a browser the picture is the canvas only; the app's
 // whole-window capture is Swift's and is checked by hand (see SPEC).
 const { test, expect } = require("@playwright/test");
-const { rpc, resetDocument, settled } = require("./helpers.js");
+const { rpc, resetDocument, settled, screenPoint } = require("./helpers.js");
 
 const BUTTON_TOOL_SHELL = /^button#tool-shell/;
 const SHOWN = /shown/;
@@ -34,11 +34,17 @@ test("a click on a toolbar button opens its tool, and the pointer shows where it
   await expect(page.locator("#modify-panel")).toBeVisible();
   await expect(page.locator("#agent-pointer")).toHaveClass(SHOWN);
   const box = await page.locator("#tool-shell").boundingBox();
+  if (!box) {
+    throw new Error("the Shell button is not on screen");
+  }
   // The pointer slides there over 0.3 s, which a loaded machine can stretch.
   await expect
     .poll(
       async () =>
-        Math.abs((await page.locator("#agent-pointer").boundingBox()).x - (box.x + box.width / 2)),
+        Math.abs(
+          ((await page.locator("#agent-pointer").boundingBox())?.x ?? Number.NaN) -
+            (box.x + box.width / 2),
+        ),
       SLOW,
     )
     .toBeLessThan(2);
@@ -51,7 +57,7 @@ test("a click on a toolbar button opens its tool, and the pointer shows where it
 test("a click on a face of the part selects it", async ({ page, request }) => {
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   const answer = await rpc(request, "agent_pointer", { action: "click", x: point.x, y: point.y });
   expect(answer.element).toBe("canvas");
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);

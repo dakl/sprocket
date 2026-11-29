@@ -17,10 +17,25 @@
   const MARGIN = 6;
   const ROUNDS = 100;
 
+  /**
+   * @typedef {{ id: string, x: number, y: number, width: number, height: number }} Anchor
+   * @typedef {{ left: number, top: number, width: number, height: number }} View
+   * @typedef {{ id: string, x: number, y: number, width: number, height: number, anchorX: number, anchorY: number }} Label
+   * @typedef {{
+   *   id: string, width: number, height: number, anchorX: number, anchorY: number,
+   *   cx: number, cy: number, minX: number, maxX: number, minY: number, maxY: number,
+   * }} Box
+   */
+
   /// `anchors` is [{id, x, y, width, height}]: the anchor's screen point and
   /// the label's size. `view` is {left, top, width, height}. Returns
   /// [{id, x, y, width, height, anchorX, anchorY}] in the same order, with x
   /// and y the label's top-left corner.
+  /**
+   * @param {Anchor[]} anchors
+   * @param {View} view
+   * @returns {Label[]}
+   */
   function layoutLabels(anchors, view) {
     const boxes = anchors.map((anchor, index) => startBox(anchor, index, view));
     for (const box of boxes) {
@@ -47,6 +62,12 @@
   }
 
   /// A label one leader length out from its anchor, away from the view's centre.
+  /**
+   * @param {Anchor} anchor
+   * @param {number} index
+   * @param {View} view
+   * @returns {Box}
+   */
   function startBox(anchor, index, view) {
     let dx = anchor.x - (view.left + view.width / 2);
     let dy = anchor.y - (view.top + view.height / 2);
@@ -77,17 +98,19 @@
     };
   }
 
+  /** @param {Box} box */
   function clampBox(box) {
     box.cx = clamp(box.cx, box.minX, box.maxX);
     box.cy = clamp(box.cy, box.minY, box.maxY);
   }
 
   /// One round of pushing every overlapping pair apart. True if any moved.
+  /** @param {Box[]} boxes */
   function pushRound(boxes) {
     let moved = false;
-    for (let i = 0; i < boxes.length; i += 1) {
-      for (let j = i + 1; j < boxes.length; j += 1) {
-        moved = pushApart(boxes[i], boxes[j]) || moved;
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        moved = pushApart(a, b) || moved;
       }
     }
     return moved;
@@ -95,6 +118,10 @@
 
   /// Moves `a` and `b` apart if they overlap, `a` being the earlier label.
   /// True if they did.
+  /**
+   * @param {Box} a
+   * @param {Box} b
+   */
   function pushApart(a, b) {
     const overlapX = (a.width + b.width) / 2 + GAP - Math.abs(a.cx - b.cx);
     const overlapY = (a.height + b.height) / 2 + GAP - Math.abs(a.cy - b.cy);
@@ -124,6 +151,7 @@
   }
 
   /// The point on a label's edge nearest its anchor, where the leader line ends.
+  /** @param {Label} label */
   function leaderEnd(label) {
     return {
       x: clamp(label.anchorX, label.x, label.x + label.width),
@@ -131,6 +159,11 @@
     };
   }
 
+  /**
+   * @param {number} value
+   * @param {number} low
+   * @param {number} high
+   */
   function clamp(value, low, high) {
     return high < low ? low : Math.min(high, Math.max(low, value));
   }

@@ -6,7 +6,7 @@
 const { test, expect } = require("@playwright/test");
 const fixture = require("../fixtures/box.json");
 
-const { rpc, resetDocument, settled } = require("./helpers.js");
+const { rpc, resetDocument, settled, regionPoint } = require("./helpers.js");
 
 const SLOW = { timeout: 15_000 };
 
@@ -105,7 +105,7 @@ test("dragging the extrude arrow sets the distance, and Enter applies what the d
   // The drag moved the arrow, not the camera.
   const cameraAfter = await page.evaluate(() => globalThis.__tcad.camera);
   for (const [axis, value] of cameraAfter.position.entries()) {
-    expect(value).toBeCloseTo(cameraBefore.position[axis], 6);
+    expect(value).toBeCloseTo(cameraBefore.position[axis] ?? Number.NaN, 6);
   }
 
   await page.keyboard.press("Enter");
@@ -153,6 +153,9 @@ test("the camera orbits while extrude is open, and a click on another face moves
   // A drag on empty space orbits and leaves the tool open.
   const cameraBefore = await page.evaluate(() => globalThis.__tcad.camera);
   const viewport = page.viewportSize();
+  if (!viewport) {
+    throw new Error("the page has no viewport size");
+  }
   await page.mouse.move(viewport.width - 60, viewport.height / 2);
   await page.mouse.down();
   await page.mouse.move(viewport.width - 160, viewport.height / 2 + 40, { steps: 6 });
@@ -166,12 +169,15 @@ test("the camera orbits while extrude is open, and a click on another face moves
   const side = await page.evaluate(() => {
     for (let face = 0; face < globalThis.__tcad.mesh.faces; face += 1) {
       const point = globalThis.__tcad.screenPointOf({ face });
-      if (point.visible && face !== globalThis.__tcad.selection.face) {
+      if (point?.visible && face !== globalThis.__tcad.selection.face) {
         return { face, ...point };
       }
     }
     return null;
   });
+  if (!side) {
+    throw new Error("no side wall is on screen");
+  }
   await page.mouse.click(side.x, side.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(side.face);
   expect((await extruding(page)).distance).toBe(4);
@@ -284,11 +290,13 @@ test("the circular pattern's ring sets the angle, and a typed panel value turns 
 test("offset plane, linear pattern and shell open with an arrow on the value they size", async ({
   page,
 }) => {
-  for (const [button, field] of [
+  /** @type {[string, string][]} */
+  const tools = [
     ["#tool-offset-plane", "#modify-offset"],
     ["#tool-linear", "#modify-spacing"],
     ["#tool-shell", "#modify-thickness"],
-  ]) {
+  ];
+  for (const [button, field] of tools) {
     await page.locator(button).click();
     await expect.poll(() => handle(page)).not.toBeNull();
     const shown = await handle(page);
@@ -329,7 +337,7 @@ test("E with nothing selected picks a sketch region under the pointer, ahead of 
       globalThis.__tcad.regions.some((entry) => entry.sketch === "f3"),
   );
   await settled(page);
-  const point = await page.evaluate(() => globalThis.__tcad.regionPoint("f3", 0));
+  const point = await regionPoint(page, "f3", 0);
 
   await page.keyboard.press("e");
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.picking)).toBe("extrude");

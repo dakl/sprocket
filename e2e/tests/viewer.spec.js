@@ -5,7 +5,7 @@
 const { test, expect } = require("@playwright/test");
 const fixture = require("../fixtures/box.json");
 
-const { rpc, resetDocument, settled, cameraStill } = require("./helpers.js");
+const { rpc, resetDocument, settled, cameraStill, screenPoint } = require("./helpers.js");
 
 const BAD = /bad/;
 const PART_MESH = /part\.mesh/;
@@ -62,10 +62,10 @@ test("clicking a visible side wall selects the wall, not the sketch behind it", 
   const { faces } = await rpc(request, "describe_geometry");
   const visible = await page.evaluate(
     (count) =>
-      Array.from({ length: count }, (_, face) => ({
-        face,
-        ...globalThis.__tcad.screenPointOf({ face }),
-      })).filter((point) => point.visible),
+      Array.from({ length: count }, (_, face) => face).flatMap((face) => {
+        const point = globalThis.__tcad.screenPointOf({ face });
+        return point?.visible ? [{ face, ...point }] : [];
+      }),
     faces.length,
   );
   expect(visible.length).toBeGreaterThanOrEqual(3);
@@ -84,7 +84,7 @@ test("a selected face is extruded from the toolbar, with no floating panel", asy
 }) => {
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect(page.locator("#tool-extrude")).toBeEnabled();
   await expect(page.locator("#selection-panel")).toHaveCount(0);
@@ -110,7 +110,9 @@ test("clicking an edge selects the B-rep edge the engine numbers the same way", 
     },
     edges.flatMap((edge, index) => (edge.centre[2] === 10 ? [index] : [])),
   );
-  expect(target).not.toBeNull();
+  if (!target) {
+    throw new Error("no top edge is on screen");
+  }
   await page.mouse.click(target.x, target.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.edge)).toBe(target.edge);
 });
@@ -272,7 +274,7 @@ test("a face picked in the viewer is the selection an agent reads, with a senten
 }) => {
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await rpc(request, "get_selection")).handles).toEqual([`f${top}`]);
   const selection = await rpc(request, "get_selection");
@@ -307,7 +309,7 @@ test("push/pull saves the picked face as a selector, and the feature survives a 
 }) => {
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect(page.locator("#tool-extrude")).toBeEnabled();
   await page.locator("#tool-extrude").click();
@@ -380,7 +382,7 @@ test("a second client's edits update the open page live, keeping camera and sele
   });
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await rpc(request, "get_selection")).handles).toEqual([`f${top}`]);
   const camera = await page.evaluate(() => globalThis.__tcad.camera);
@@ -498,7 +500,7 @@ test("right-click a face, pick a colour: the face is coloured in the document an
   await settled(page);
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
 
   // A right-drag pans and opens nothing.
   await rightDrag(page, point);
@@ -575,7 +577,7 @@ test("a body row's right-click menu colours and hides the body; the swatch still
   await page
     .locator(".browser-swatch")
     .first()
-    .evaluate((input) => {
+    .evaluate((/** @type {HTMLInputElement} */ input) => {
       input.value = "#1f6b3a";
       input.dispatchEvent(new Event("change"));
     });
@@ -693,7 +695,7 @@ test("a finish picked for a face and for a body reaches the document, the mesh a
   await settled(page);
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y, { button: "right" });
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.contextMenu)).toContain("Colour…");
   await page.getByRole("menuitem", { name: "Colour…", exact: true }).click();
@@ -706,8 +708,8 @@ test("a finish picked for a face and for a body reaches the document, the mesh a
     .toEqual(["bare_metal"]);
   await page.waitForFunction((face) => globalThis.__tcad.faceFinish(face) !== null, top);
   const finish = await page.evaluate((face) => globalThis.__tcad.faceFinish(face), top);
-  expect(finish[0]).toBeCloseTo(0.2, 5);
-  expect(finish[1]).toBeCloseTo(1, 5);
+  expect(finish?.[0]).toBeCloseTo(0.2, 5);
+  expect(finish?.[1]).toBeCloseTo(1, 5);
   expect(await page.evaluate(() => globalThis.__tcad.finishMaterials)).toEqual([
     { roughness: expect.any(Number), metalness: 1, hasEnvironment: true },
   ]);
@@ -808,7 +810,7 @@ test("Measure shows the volume, then a picked face's area, and hides again", asy
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.measure)).toBe("Volume 12000 mm³");
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal && face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.measure)).toBe("Area 1200 mm²");
   await page.keyboard.press("i");
@@ -862,7 +864,7 @@ async function topEdgePoints(page, request, count) {
 async function clickTopFace(page, request) {
   const { faces } = await rpc(request, "describe_geometry");
   const top = faces.findIndex((face) => face.normal[2] === 1);
-  const point = await page.evaluate((face) => globalThis.__tcad.screenPointOf({ face }), top);
+  const point = await screenPoint(page, { face: top });
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => page.evaluate(() => globalThis.__tcad.selection.face)).toBe(top);
 }
@@ -1197,7 +1199,11 @@ test("modify tools build on the body that was picked, not the newest one", async
   expect(bodies[1].volume).toBeCloseTo(12_000, 3);
 
   // The same on the second body: a fillet of its edge builds on f4 and leaves the first alone.
-  await page.evaluate(() => document.activeElement?.blur());
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
   await pickOnBody(page, request, { first: false, what: "edge" });
   await page.keyboard.press("f");
   await previewReady(page);
@@ -1210,7 +1216,11 @@ test("modify tools build on the body that was picked, not the newest one", async
   expect(after[1].volume).toBeLessThan(12_000 - 0.5);
 
   // A hole in the second body names its tip, the new fillet f6.
-  await page.evaluate(() => document.activeElement?.blur());
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
   await pickOnBody(page, request, { first: false, what: "face" });
   await page.keyboard.press("h");
   await previewReady(page);
@@ -1304,7 +1314,7 @@ test("wheel zoom follows the distance scrolled, and the zoom setting scales it",
   const distance = () =>
     page.evaluate(() => {
       const { position, target } = globalThis.__tcad.camera;
-      return Math.hypot(...position.map((value, i) => value - target[i]));
+      return Math.hypot(...position.map((value, i) => value - (target[i] ?? Number.NaN)));
     });
   // Away from the timeline and the toolbar, so the wheel lands on the canvas.
   await page.mouse.move(640, 300);
