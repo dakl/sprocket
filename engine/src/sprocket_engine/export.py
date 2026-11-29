@@ -146,7 +146,7 @@ def write_stl_dir(bodies: list[Body], directory: str | Path) -> list[Path]:
 
 
 def select_bodies(bodies: list[Body], wanted: object) -> list[Body]:
-    """The bodies whose id, name or group is in `wanted`, or all when it is empty.
+    """The bodies whose id, name or group (or a group above it) is in `wanted`, or all when empty.
 
     `wanted` comes from JSON, so anything but a list of strings is refused. An
     unknown one is an error, not a silently smaller export.
@@ -162,7 +162,11 @@ def select_bodies(bodies: list[Body], wanted: object) -> list[Body]:
     chosen = set(strings)
 
     def keys(body: Body) -> set[str]:
-        return {key for key in (body["id"], body.get("name"), body.get("group")) if key}
+        # A group also matches the groups it is inside: "Arm" picks "Arm/Upper".
+        group = body.get("group") or ""
+        parts = group.split("/") if group else []
+        above = {"/".join(parts[: index + 1]) for index in range(len(parts))}
+        return {key for key in (body["id"], body.get("name"), *above) if key}
 
     known = {key for body in bodies or [] for key in keys(body)}
     missing = sorted(chosen - known)

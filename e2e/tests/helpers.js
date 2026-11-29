@@ -19,6 +19,8 @@ async function resetDocument(request, document) {
     ...current.features.map((feature) => ({ op: "delete", id: feature.id })).reverse(),
     ...document.features.map((feature) => ({ op: "insert", feature })),
     { op: "set_rollback", index: document.rollback_index },
+    // Saved body groups outlive their bodies, so they are cleared too.
+    ...(current.groups?.length ? [{ op: "set_groups", groups: [] }] : []),
   ];
   await rpc(request, "apply_edit", { edits });
   // Newest first: a parameter defined later may be an expression over an earlier one.

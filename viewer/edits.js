@@ -18,6 +18,8 @@
     "update_feature",
     "set_body",
     "rename_group",
+    "new_group",
+    "delete_group",
     "move_to_group",
     "set_parameter",
     "new_document",
@@ -32,6 +34,28 @@
     if (missing.length > 0) {
       fail(`${message.type} needs ${missing.join(", ")}`);
     }
+  }
+
+  /// A group path with each part trimmed: " Arm / Upper " is "Arm/Upper".
+  function groupPath(text) {
+    const parts = typeof text === "string" ? text.split("/").map((part) => part.trim()) : [];
+    if (parts.length === 0 || parts.some((part) => !part)) {
+      fail("a group name must not be empty");
+    }
+    return parts.join("/");
+  }
+
+  /// Whether `group` is `path` or inside it.
+  function isUnder(group, path) {
+    return typeof group === "string" && (group === path || group.startsWith(`${path}/`));
+  }
+
+  function unique(list) {
+    return [...new Set(list)];
+  }
+
+  function sameList(a, b) {
+    return a.length === b.length && a.every((item, index) => item === b[index]);
   }
 
   /// `f<n>`, counting on from the features that remain, skipping any id in use.
@@ -126,17 +150,63 @@
       return [edit];
     },
 
-    /// Renames a body group: one set_body per body in it, sent as one batch, so
-    /// it is one undo step. Renaming onto an existing group merges the two.
+    // Group gestures. A group is a path: "Arm/Upper" is Upper inside Arm. Each
+    // gesture is one batch of edits, so it is one undo step. `bodies` is
+    // [{id, group}] for every body, and `groups` is the document's saved groups,
+    // the ones that last while empty.
+
+    /// Renames the group `from` to the path `to`, its subgroups with it.
+    /// Renaming onto an existing group merges the two.
     rename_group(state, message) {
-      require_(message, "ids", "group");
-      if (typeof message.group !== "string" || !message.group.trim()) {
-        fail("a group name must not be empty");
+      require_(message, "from", "to", "bodies", "groups");
+      const to = groupPath(message.to);
+      const moved = (group) => (isUnder(group, message.from) ? to + group.slice(message.from.length) : group);
+      const edits = message.bodies
+        .filter((body) => isUnder(body.group, message.from))
+        .map((body) => ({ op: "set_body", id: body.id, group: moved(body.group) }));
+      const groups = unique(message.groups.map(moved));
+      if (!sameList(groups, message.groups)) {
+        edits.push({ op: "set_groups", groups });
       }
-      if (!Array.isArray(message.ids) || !message.ids.length) {
-        fail("rename_group needs the ids of the group's bodies");
+      if (edits.length === 0) {
+        fail(`rename_group found nothing in ${message.from}`);
       }
-      return message.ids.map((id) => ({ op: "set_body", id, group: message.group.trim() }));
+      return edits;
+    },
+
+    /// Makes the group `path`, saved so it lasts while empty, and moves the
+    /// bodies `ids` (perhaps none) into it.
+    new_group(state, message) {
+      require_(message, "path", "groups");
+      const path = groupPath(message.path);
+      /** @type {object[]} */
+      const edits = message.groups.includes(path) ? [] : [{ op: "set_groups", groups: [...message.groups, path] }];
+      for (const id of message.ids || []) {
+        edits.push({ op: "set_body", id, group: path });
+      }
+      if (edits.length === 0) {
+        fail(`the group ${path} already exists`);
+      }
+      return edits;
+    },
+
+    /// Deletes the group `path` and its subgroups. Their bodies move up into
+    /// the group above, or out of any group. The group above is saved, so it
+    /// does not vanish when this was all it held.
+    delete_group(state, message) {
+      require_(message, "path", "bodies", "groups");
+      const parent = message.path.includes("/") ? message.path.slice(0, message.path.lastIndexOf("/")) : null;
+      const edits = message.bodies
+        .filter((body) => isUnder(body.group, message.path))
+        .map((body) => ({ op: "set_body", id: body.id, group: parent }));
+      const groups = message.groups.filter((group) => !isUnder(group, message.path));
+      if (parent && !groups.includes(parent)) {
+        groups.push(parent);
+      }
+      if (!sameList(groups, message.groups)) {
+        edits.push({ op: "set_groups", groups });
+      }
+      return edits;
     },
 
     /// Moves bodies into a group, a new one or an existing one, or out of any
@@ -147,10 +217,7 @@
       if (!Array.isArray(message.ids) || !message.ids.length) {
         fail("move_to_group needs the ids of the bodies to move");
       }
-      if (message.group !== null && (typeof message.group !== "string" || !message.group.trim())) {
-        fail("a group name must not be empty");
-      }
-      const group = message.group === null ? null : message.group.trim();
+      const group = message.group === null ? null : groupPath(message.group);
       return message.ids.map((id) => ({ op: "set_body", id, group }));
     },
 

@@ -215,6 +215,15 @@ def test_3mf_per_group(tmp_path):
     assert [body["id"] for body in select_bodies(bodies, ["Shell"])] == ["case", "lid"]
     with pytest.raises(ExportError, match="split"):
         write_3mf_dir(bodies, tmp_path, "colour")
+    # A nested group writes one file named by its whole path, and its parent picks it.
+    settings["case"]["group"] = "Arm/Upper"
+    settings["lid"]["group"] = "Arm"
+    _, nested = bodies_of(CASE + third, settings)
+    (tmp_path / "nested").mkdir()
+    names = sorted(path.name for path in write_3mf_dir(nested, tmp_path / "nested", "group"))
+    assert names == ["Arm.3mf", "Arm_Upper.3mf", "knob.3mf"]
+    assert [body["id"] for body in select_bodies(nested, ["Arm"])] == ["case", "lid"]
+    assert [body["id"] for body in select_bodies(nested, ["Arm/Upper"])] == ["case"]
     _, ungrouped = bodies_of(CASE, SETTINGS)
     with pytest.raises(ExportError, match="no body is in a group"):
         write_3mf_dir(ungrouped, tmp_path, "group")
@@ -267,10 +276,32 @@ def test_set_body_sets_and_clears_a_group():
     document = Document(CASE)
     document.apply_edits([{"op": "set_body", "id": "lid", "group": "Shell"}], None, "test")
     assert document.bodies == {"lid": {"group": "Shell"}}
-    with pytest.raises(DocumentError, match="group must be a non-empty string"):
-        document.apply_edits([{"op": "set_body", "id": "lid", "group": ""}], None, "test")
+    for bad in ("", "Arm/", "/Arm", "Arm//Upper", 3):
+        with pytest.raises(DocumentError, match="body group must be a name"):
+            document.apply_edits([{"op": "set_body", "id": "lid", "group": bad}], None, "test")
+    document.apply_edits([{"op": "set_body", "id": "lid", "group": "Arm/Upper"}], None, "test")
+    assert document.bodies == {"lid": {"group": "Arm/Upper"}}
     document.apply_edits([{"op": "set_body", "id": "lid", "group": None}], None, "test")
     assert document.bodies == {}
+
+
+def test_saved_groups_last_while_empty_and_undo_restores_them(tmp_path):
+    document = Document(CASE)
+    path = tmp_path / "plain.sprocket"
+    document.save(path)
+    # A file with no saved groups keeps its bytes: no empty "groups" key.
+    assert "groups" not in json.loads(path.read_text())
+    before = document.snapshot()
+    document.apply_edits([{"op": "set_groups", "groups": ["Arm", "Arm/Upper"]}], None, "test")
+    assert document.groups == ["Arm", "Arm/Upper"]
+    assert document.log[-1]["action"] == "set_groups"
+    document.save(path)
+    assert Document.load(path).groups == ["Arm", "Arm/Upper"]
+    for bad in (["Arm", "Arm"], ["Arm/"], "Arm", None):
+        with pytest.raises(DocumentError, match="groups|group must"):
+            document.apply_edits([{"op": "set_groups", "groups": bad}], None, "test")
+    document.restore(before, "test")
+    assert document.groups == []
 
 
 def test_set_body_validates_and_undo_restores(tmp_path):

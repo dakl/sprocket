@@ -368,7 +368,8 @@ def document_tools() -> list[types.Tool]:
                 "color": {"type": ["string", "null"], "description": "#rrggbb"},
                 "group": {
                     "type": ["string", "null"],
-                    "description": "export group name; null removes the body from its group",
+                    "description": "export group name; 'Arm/Upper' is Upper inside Arm; "
+                    "null removes the body from its group",
                 },
                 "material": {
                     "enum": [*PRESETS, None],
@@ -408,8 +409,9 @@ def document_tools() -> list[types.Tool]:
         _tool(
             "apply_edit",
             "The general edit path: a list of insert, update, delete, move, "
-            "set_rollback, set_parameter or "
-            "edit_sketch edits applied as one unit. Prefer the add_* tools for adding "
+            "set_rollback, set_parameter, edit_sketch or "
+            "set_groups ({\"op\": \"set_groups\", \"groups\": [...]}: the body groups "
+            "kept while empty) edits applied as one unit. Prefer the add_* tools for adding "
             "features.",
             {
                 "edits": {"type": "array", "items": {"type": "object"}},

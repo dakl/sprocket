@@ -680,6 +680,7 @@ def _document_state(daemon: Daemon) -> dict:
         "parameters": document.parameters,
         "appearances": document.appearances,
         "bodies": document.bodies,
+        "groups": document.groups,
     }
 
 
