@@ -45,6 +45,7 @@ from sprocket_engine.b3d import distance_between, intersect, is_same
 from sprocket_engine.cache import default_cache_dir
 from sprocket_engine.context import Body, Context
 from sprocket_engine.document import (
+    BODY_EDIT_FIELDS,
     Document,
     DocumentError,
     Snapshot,
@@ -55,7 +56,9 @@ from sprocket_engine.document import (
 from sprocket_engine.export import (
     ExportError,
     section_of,
+    select_bodies,
     write_3mf,
+    write_3mf_dir,
     write_section,
     write_step,
     write_stl,
@@ -886,6 +889,7 @@ class DocumentState(TypedDict):
     parameters: JSONObject
     appearances: list[JSONObject]
     bodies: dict[str, JSONObject]
+    groups: list[str]
 
 
 def _document_state(daemon: Daemon) -> DocumentState:
@@ -898,6 +902,7 @@ def _document_state(daemon: Daemon) -> DocumentState:
         "parameters": document.parameters,
         "appearances": document.appearances,
         "bodies": document.bodies,
+        "groups": document.groups,
     }
 
 
@@ -1101,6 +1106,9 @@ def _recovered_snapshot(raw: str) -> Snapshot:
     bodies = snapshot.get("bodies", {})
     if not isinstance(bodies, dict):
         raise TypeError("'bodies' must be an object")
+    groups = snapshot.get("groups", [])
+    if not isinstance(groups, list):
+        raise TypeError("'groups' must be a list")
     return {
         "features": _objects(snapshot["features"], "'features'"),
         "rollback_index": rollback_index,
@@ -1109,6 +1117,7 @@ def _recovered_snapshot(raw: str) -> Snapshot:
         "bodies": {
             body_id: settings for body_id, settings in bodies.items() if isinstance(settings, dict)
         },
+        "groups": [group for group in groups if isinstance(group, str)],
     }
 
 
@@ -1202,7 +1211,7 @@ def _set_parameter(daemon: Daemon, params: JSONObject) -> Reply:
 
 
 def _set_visibility(daemon: Daemon, params: JSONObject) -> Reply:
-    """Shows, hides or ghosts a body.
+    """Shows, hides or ghosts a body, or every body in `ids` as one undo step.
 
     Undoable, but not an edit: no log entry, no timeline row. Hidden and
     ghosted bodies still export.
@@ -1213,16 +1222,15 @@ def _set_visibility(daemon: Daemon, params: JSONObject) -> Reply:
     if requested is not None and requested != document.revision:
         raise StaleRevisionError(requested, document.revision)
     base_revision = document.revision
-    revision = document.set_visibility(
-        _text(params, "id"), params.get("visible"), params.get("ghost")
-    )
+    target = params["ids"] if "ids" in params else _text(params, "id")
+    revision = document.set_visibility(target, params.get("visible"), params.get("ghost"))
     _push(daemon.undo_stack, HistoryStep(before, view_only=True))
     daemon.redo_stack.clear()
     return _commit(daemon, revision, view_of=base_revision)
 
 
 def _set_body(daemon: Daemon, params: JSONObject) -> Reply:
-    """Name, colour and material are a logged edit.
+    """Name, colour, material and group are a logged edit.
 
     `visible` and `ghost`, when given, go through `set_visibility` first, so
     they stay view state.
@@ -1232,7 +1240,7 @@ def _set_body(daemon: Daemon, params: JSONObject) -> Reply:
         names = ("id", "visible", "ghost", "base_revision")
         view: JSONObject = {name: params.get(name) for name in names}
         result = _set_visibility(daemon, view)
-    changes = {name: params[name] for name in ("name", "color", "material") if name in params}
+    changes = {name: params[name] for name in BODY_EDIT_FIELDS if name in params}
     if changes:
         based: JSONObject = {} if result is None else {"base_revision": None}
         result = _edit(
@@ -1241,7 +1249,7 @@ def _set_body(daemon: Daemon, params: JSONObject) -> Reply:
             {**params, **based},
         )
     if result is None:
-        message = "set_body needs name, color, material, visible or ghost"
+        message = "set_body needs name, color, material, group, visible or ghost"
         raise DocumentError(message)
     return result
 
@@ -1328,6 +1336,7 @@ def _get_bodies(daemon: Daemon, _params: JSONObject) -> Reply:
                 "name": body.name,
                 "color": body.color,
                 "material": body.material,
+                "group": body.group,
                 "visible": body.visible,
                 "ghost": body.ghost,
                 "reference": body.reference,
@@ -2189,9 +2198,11 @@ def _render_view(daemon: Daemon, params: JSONObject) -> Reply:
 def _export(daemon: Daemon, params: JSONObject) -> Reply:
     """STEP, STL and the viewer's mesh, whichever paths are given."""
     shape = daemon.session.require_shape()
-    bodies = daemon.session.bodies()
     written: ReplyDict = {}
     try:
+        # `bodies` narrows the per-body exports (STEP, stl_dir, 3MF, 3mf_dir).
+        # The merged STL and the viewer mesh always carry the whole part.
+        bodies = select_bodies(daemon.session.bodies(), params.get("bodies"))
         if step := _optional_text(params, "step"):
             write_step(shape, step, bodies)
             written["step"] = step
@@ -2203,6 +2214,9 @@ def _export(daemon: Daemon, params: JSONObject) -> Reply:
         if three_mf := _optional_text(params, "3mf"):
             write_3mf(bodies, three_mf)
             written["3mf"] = three_mf
+        if three_mf_dir := _optional_text(params, "3mf_dir"):
+            split = _optional_text(params, "3mf_split") or "body"
+            written["3mf_dir"] = [str(path) for path in write_3mf_dir(bodies, three_mf_dir, split)]
         if mesh := _optional_text(params, "mesh"):
             written["mesh"] = mesh
             counts = export_mesh(
@@ -2219,7 +2233,7 @@ def _export(daemon: Daemon, params: JSONObject) -> Reply:
         raise DocumentError(f"cannot write {filename}: {exc.strerror}") from None
     if not written:
         raise DocumentError(
-            "export needs at least one of 'step', 'stl', 'stl_dir', '3mf' or 'mesh'"
+            "export needs at least one of 'step', 'stl', 'stl_dir', '3mf', '3mf_dir' or 'mesh'"
         )
     return written
 

@@ -16,7 +16,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from build123d import Compound
 
@@ -25,7 +25,9 @@ from sprocket_engine.context import Body
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.export import (
     ExportError,
+    select_bodies,
     write_3mf,
+    write_3mf_dir,
     write_step,
     write_stl,
     write_stl_dir,
@@ -72,6 +74,23 @@ def _flag(args: argparse.Namespace, name: str) -> bool:
     return bool(value)
 
 
+def _choice(args: argparse.Namespace, name: str) -> str:
+    value: object = getattr(args, name, None)
+    if not isinstance(value, str):
+        raise TypeError(f"--{name} is not a choice")
+    return value
+
+
+def _names(args: argparse.Namespace, name: str) -> list[str] | None:
+    value: object = getattr(args, name, None)
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise TypeError(f"--{name} is not a list")
+    items = cast("list[object]", value)
+    return [str(item) for item in items]
+
+
 def _number(args: argparse.Namespace, name: str) -> int:
     value: object = getattr(args, name, None)
     if not isinstance(value, int):
@@ -99,6 +118,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = build.add_argument(
         "--3mf", dest="three_mf", type=Path, help="write a 3MF with one object per body"
+    )
+    _ = build.add_argument(
+        "--3mf-dir",
+        dest="three_mf_dir",
+        type=Path,
+        help="write one 3MF per body (or per group, see --3mf-split) into this existing directory",
+    )
+    _ = build.add_argument(
+        "--3mf-split",
+        dest="three_mf_split",
+        choices=("body", "group"),
+        default="body",
+        help="with --3mf-dir: one file per body (default), or one per body group",
+    )
+    _ = build.add_argument(
+        "--body",
+        dest="only_bodies",
+        action="append",
+        help="limit --step, --stl-dir, --3mf and --3mf-dir to this body id, name or group "
+        "(repeatable)",
     )
     _ = build.add_argument(
         "--mesh",
@@ -223,10 +262,15 @@ class Outputs:
     mesh: Path | None = None
     stl_dir: Path | None = None
     three_mf: Path | None = None
+    three_mf_dir: Path | None = None
+    # One 3MF per "body" or per "group", in three_mf_dir.
+    three_mf_split: str = "body"
+    # Limits the per-body files (STEP, stl_dir, 3MF, 3mf_dir) to these bodies.
+    only_bodies: list[str] | None = None
 
     def any(self) -> bool:
         """Whether the build writes anything at all."""
-        return any((self.step, self.stl, self.mesh, self.stl_dir, self.three_mf))
+        return any((self.step, self.stl, self.mesh, self.stl_dir, self.three_mf, self.three_mf_dir))
 
     def clear(self) -> None:
         """Deletes the single-file exports, so none is left from before a rollback."""
@@ -280,7 +324,11 @@ def _build_document(
     if failed_id:
         messages.append(f"feature {failed_id!r} no longer builds, showing the part before it")
     try:
-        messages.extend(_export(result, bodies, document.appearances, outputs))
+        messages.extend(
+            _export(
+                result, select_bodies(bodies, outputs.only_bodies), document.appearances, outputs
+            )
+        )
     except ExportError as exc:
         return False, f"error: {exc}", failed_id
     except OSError as exc:
@@ -309,6 +357,9 @@ def _export(
     if outputs.three_mf:
         write_3mf(bodies, outputs.three_mf)
         messages.append(f"wrote {outputs.three_mf}")
+    if outputs.three_mf_dir:
+        written = write_3mf_dir(bodies, outputs.three_mf_dir, outputs.three_mf_split)
+        messages.extend(f"wrote {path}" for path in written)
     if outputs.mesh:
         header: MeshHeader = export_mesh(result, outputs.mesh, appearances, bodies)
         counts = header["counts"]
@@ -326,6 +377,9 @@ def _build(args: argparse.Namespace) -> int:
         mesh=_path(args, "mesh"),
         stl_dir=_path(args, "stl_dir"),
         three_mf=_path(args, "three_mf"),
+        three_mf_dir=_path(args, "three_mf_dir"),
+        three_mf_split=_choice(args, "three_mf_split"),
+        only_bodies=_names(args, "only_bodies"),
     )
     success, output, _ = _build_document(
         _required_path(args, "document"), outputs, _path(args, "cache_dir")

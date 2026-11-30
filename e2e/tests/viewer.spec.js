@@ -11,6 +11,8 @@ const BAD = /bad/;
 const PART_MESH = /part\.mesh/;
 const BLANK = /^\s*$/;
 const TIMELINE_CHIP_CHANGED = /timeline-chip-changed/;
+const DROP_TARGET = /drop-target/;
+const SELECTED = /selected/;
 
 test.beforeEach(async ({ page, request }) => {
   await resetDocument(request, fixture);
@@ -558,7 +560,7 @@ test("a body row's right-click menu colours and hides the body; the swatch still
   await row.click({ button: "right" });
   await expect
     .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
-    .toEqual(["Colour…", "Hide", "Draw as ghost"]);
+    .toEqual(["Colour…", "Hide", "Draw as ghost", "Group…"]);
   await page.getByRole("menuitem", { name: "Colour…", exact: true }).click();
   await page.locator('#colour-popover .palette .swatch[data-hex="#d83a2e"]').click();
   await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].color).toBe("#d83a2e");
@@ -583,6 +585,257 @@ test("a body row's right-click menu colours and hides the body; the swatch still
     });
   await expect.poll(async () => (await rpc(request, "get_bodies")).bodies[0].color).toBe("#1f6b3a");
   await rpc(request, "set_body", { id: "f2", color: null });
+});
+
+// Helpers for the body group tests.
+
+const bodiesOf = async (request) => (await rpc(request, "get_bodies")).bodies;
+const bodyGroups = async (request) => (await bodiesOf(request)).map((body) => body.group);
+const firstBody = async (request) => (await bodiesOf(request))[0];
+
+/** The browser row whose label is exactly `label`. */
+const rowLabelled = (page, label) =>
+  page
+    .locator(".browser-row")
+    .filter({ has: page.locator(".browser-label", { hasText: new RegExp(`^${label}$`) }) });
+
+/** Clicks the empty viewport, so the key goes to the viewer, and undoes once. */
+async function undoInViewer(page) {
+  await page.mouse.click(640, 790);
+  await page.keyboard.press("Meta+z");
+}
+
+/** Types `name` into the open group popover and confirms it. */
+async function nameGroup(page, name) {
+  await page.locator("#group-name").fill(name);
+  await page.locator("#group-name").press("Enter");
+}
+
+/** A second body, e9, beside the box's f2. */
+async function addSecondBody(request) {
+  await rpc(request, "apply_edit", {
+    edits: [
+      {
+        op: "insert",
+        feature: { id: "s9", type: "sketch", plane: "XY", circle: { radius: 3, center: [40, 0] } },
+      },
+      { op: "insert", feature: { id: "e9", type: "extrude", profile: "s9", distance: 5 } },
+    ],
+  });
+}
+
+/** The group row's eye hides its bodies, and one undo shows them again. */
+async function groupEyeHidesItsBodies(page, request, groupRow) {
+  await groupRow.locator(".browser-eye").click();
+  await expect.poll(async () => (await firstBody(request)).visible, SLOW).toBe(false);
+  await expect(groupRow.locator(".browser-eye")).toHaveAttribute("data-display", "hidden", SLOW);
+  await undoInViewer(page);
+  await expect.poll(async () => (await firstBody(request)).visible, SLOW).toBe(true);
+}
+
+/** The group row's menu renames Shell to Outer, and undo names it Shell again. */
+async function groupMenuRenames(page, request, groupRow) {
+  await groupRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename group…" }).click();
+  await expect(page.locator("#group-name")).toHaveValue("Shell");
+  await nameGroup(page, "Outer");
+  await expect.poll(async () => (await firstBody(request)).group, SLOW).toBe("Outer");
+  await expect(rowLabelled(page, "Outer")).toHaveCount(1, SLOW);
+  await undoInViewer(page);
+  await expect.poll(async () => (await firstBody(request)).group, SLOW).toBe("Shell");
+}
+
+test("a body row's menu puts the body in a new group, the tree nests it, and export offers a file per group", async ({
+  page,
+  request,
+}) => {
+  const bodyRow = () =>
+    page
+      .locator(".browser-row")
+      .filter({ has: page.locator(".browser-swatch") })
+      .first();
+  await bodyRow().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Group…" }).click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
+    .toEqual(["New group…"]);
+  await page.getByRole("menuitem", { name: "New group…" }).click();
+  await nameGroup(page, "Shell");
+  await expect.poll(async () => (await firstBody(request)).group, SLOW).toBe("Shell");
+
+  // The group is a row of its own, and the body sits one level under it.
+  const groupRow = rowLabelled(page, "Shell");
+  await expect(groupRow).toHaveCount(1, SLOW);
+  const indent = async (locator) =>
+    Number.parseFloat(await locator.evaluate((row) => row.style.paddingLeft));
+  expect(await indent(bodyRow())).toBeGreaterThan(await indent(groupRow));
+
+  await page.locator("#tool-export").click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
+    .toEqual(["STL", "3MF", "STEP", "3MF, a file per body", "3MF, a file per group"]);
+  await page.keyboard.press("Escape");
+
+  await groupEyeHidesItsBodies(page, request, groupRow);
+  await groupMenuRenames(page, request, groupRow);
+
+  // Undo takes it out again: it is an ordinary edit.
+  await undoInViewer(page);
+  await expect.poll(async () => (await firstBody(request)).group, SLOW).toBe(null);
+  await expect(groupRow).toHaveCount(0, SLOW);
+});
+
+/** Drags the row labelled `from` onto the row labelled `to`, in small steps. */
+async function dragRow(page, from, to, { cancel = false } = {}) {
+  // Rows are rebuilt when a new part arrives, so measure only once the viewer is idle.
+  await settled(page);
+  const start = await rowLabelled(page, from).locator(".browser-label").boundingBox();
+  const end = await rowLabelled(page, to).locator(".browser-label").boundingBox();
+  if (!(start && end)) {
+    throw new Error(`no row labelled ${start ? to : from}`);
+  }
+  await page.mouse.move(start.x + 10, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 10, start.y + start.height / 2 + 8, { steps: 3 });
+  await page.mouse.move(end.x + 10, end.y + end.height / 2, { steps: 8 });
+  await expect(rowLabelled(page, to)).toHaveClass(DROP_TARGET, SLOW);
+  if (cancel) {
+    await page.keyboard.press("Escape");
+  }
+  await page.mouse.up();
+  // A drag selects no text on the way.
+  expect(await page.evaluate(() => String(globalThis.getSelection()))).toBe("");
+}
+
+/** Escape cancels a drag: the release then drops nothing. */
+async function escapeCancelsDrag(page, request) {
+  await dragRow(page, "e9", "Bodies", { cancel: true });
+  await expect(page.locator("#drag-label")).toBeHidden();
+  await expect(rowLabelled(page, "Bodies")).not.toHaveClass(DROP_TARGET);
+  await expect(page.locator(".drag-source")).toHaveCount(0);
+  await settled(page);
+  expect(await bodyGroups(request)).toEqual(["Plate", "Plate"]);
+}
+
+test("dragging body rows makes a group, moves a body out of it, and each drop is one undo step", async ({
+  page,
+  request,
+}) => {
+  await addSecondBody(request);
+  const row = (/** @type {string} */ label) => rowLabelled(page, label);
+  await expect(row("e9")).toHaveCount(1, SLOW);
+  const groups = () => bodyGroups(request);
+  /** Waits until the tree has redrawn e9 at `depth`, then the rows are where they will stay. */
+  const e9At = (depth) => expect(row("e9")).toHaveCSS("padding-left", `${6 + depth * 14}px`, SLOW);
+
+  await expect.poll(groups, SLOW).toEqual([null, null]);
+  await e9At(2);
+
+  // A body dropped on a lone body: both go into a new group, named in the popover.
+  await dragRow(page, "f2", "e9");
+  await nameGroup(page, "Plate");
+  await expect.poll(groups, SLOW).toEqual(["Plate", "Plate"]);
+  await expect(row("Plate")).toHaveCount(1, SLOW);
+  await e9At(3);
+
+  // A body dropped on the Bodies row leaves its group.
+  await dragRow(page, "e9", "Bodies");
+  await expect.poll(groups, SLOW).toEqual(["Plate", null]);
+  await e9At(2);
+
+  // A body dropped on a group row joins it.
+  await dragRow(page, "e9", "Plate");
+  await expect.poll(groups, SLOW).toEqual(["Plate", "Plate"]);
+
+  await escapeCancelsDrag(page, request);
+
+  // Each drop is one undo step.
+  await undoInViewer(page);
+  await expect.poll(groups, SLOW).toEqual(["Plate", null]);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups, SLOW).toEqual(["Plate", "Plate"]);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(groups, SLOW).toEqual([null, null]);
+
+  // A press without a drag still selects the body.
+  await row("f2").locator(".browser-label").click();
+  await expect(row("f2")).toHaveClass(SELECTED, SLOW);
+});
+
+/**
+ * Presses New, checks the prefilled parent, and names the group.
+ * @param {import("@playwright/test").Page} page
+ * @param {string} name
+ * @param {{ parent: string, move?: boolean }} options
+ */
+async function makeGroup(page, name, { parent, move = true }) {
+  await settled(page);
+  await rowLabelled(page, "Bodies").locator(".browser-button", { hasText: "New" }).click();
+  await expect(page.locator("#group-parent")).toHaveValue(parent);
+  // A press inside the dialog keeps it open.
+  if (!move) {
+    await page.locator("#group-move").uncheck();
+  }
+  await page.locator("#group-name").click();
+  await nameGroup(page, name);
+}
+
+/** Renaming Arm renames Upper inside it too; deleting Upper moves f2 up, and undo puts it back. */
+async function renameArmThenDeleteUpper(page, request) {
+  const groups = () => bodyGroups(request);
+  const saved = async () => (await rpc(request, "get_document")).groups;
+  await rowLabelled(page, "Arm").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename group…" }).click();
+  await expect(page.locator("#group-name")).toHaveValue("Arm");
+  await nameGroup(page, "Leg");
+  await expect.poll(groups, SLOW).toEqual(["Leg/Upper", null]);
+  await expect.poll(saved, SLOW).toEqual(["Leg", "Leg/Upper", "Spare"]);
+
+  await settled(page);
+  await rowLabelled(page, "Upper").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete group" }).click();
+  await expect.poll(groups, SLOW).toEqual(["Leg", null]);
+  await expect(rowLabelled(page, "Upper")).toHaveCount(0, SLOW);
+  await undoInViewer(page);
+  await expect.poll(groups, SLOW).toEqual(["Leg/Upper", null]);
+  await expect(rowLabelled(page, "Upper")).toHaveCount(1, SLOW);
+}
+
+test("New makes nested groups inside the selected body's group, empty ones too, and they rename and delete", async ({
+  page,
+  request,
+}) => {
+  await addSecondBody(request);
+  const row = (/** @type {string} */ label) => rowLabelled(page, label);
+  const indent = async (/** @type {string} */ label) =>
+    Number.parseFloat(await row(label).evaluate((element) => element.style.paddingLeft));
+  const groups = () => bodyGroups(request);
+  const saved = async () => (await rpc(request, "get_document")).groups;
+  await expect(row("e9")).toHaveCount(1, SLOW);
+
+  // f2 is in no group, so the new group goes at the top, and f2 moves into it.
+  await row("f2").locator(".browser-label").click();
+  await makeGroup(page, "Arm", { parent: "" });
+  await expect.poll(groups, SLOW).toEqual(["Arm", null]);
+  await expect.poll(saved, SLOW).toEqual(["Arm"]);
+
+  // f2 is now in Arm, so the next new group goes inside Arm.
+  await expect(row("f2")).toHaveClass(SELECTED, SLOW);
+  await makeGroup(page, "Upper", { parent: "Arm" });
+  await expect.poll(groups, SLOW).toEqual(["Arm/Upper", null]);
+  await expect(row("Upper")).toHaveCount(1, SLOW);
+  expect(await indent("Upper")).toBeGreaterThan(await indent("Arm"));
+  expect(await indent("f2")).toBeGreaterThan(await indent("Upper"));
+
+  // Unticking the box makes an empty group, which lasts.
+  await row("e9").locator(".browser-label").click();
+  await expect(row("e9")).toHaveClass(SELECTED, SLOW);
+  await makeGroup(page, "Spare", { parent: "", move: false });
+  await expect.poll(saved, SLOW).toEqual(["Arm", "Arm/Upper", "Spare"]);
+  await expect(row("Spare")).toHaveCount(1, SLOW);
+  expect(await groups()).toEqual(["Arm/Upper", null]);
+
+  await renameArmThenDeleteUpper(page, request);
 });
 
 test("the Sketches folder's eye hides every sketch, and a second click shows them", async ({

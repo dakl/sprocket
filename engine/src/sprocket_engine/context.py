@@ -41,18 +41,21 @@ class Body:
     material: str | None = None
     visible: bool = True
     ghost: bool = False
+    # The body group it exports with: "Arm/Upper" is Upper inside Arm.
+    group: str | None = None
 
     def with_settings(self, settings: JSONObject) -> "Body":
         """A copy of the body with the document's settings.
 
-        The settings are name, colour, finish, visibility and ghost.
+        The settings are name, colour, finish, visibility, ghost and group.
         """
-        name, color, material, visible, ghost = (
+        name, color, material, visible, ghost, group = (
             settings.get("name"),
             settings.get("color"),
             settings.get("material"),
             settings.get("visible"),
             settings.get("ghost"),
+            settings.get("group"),
         )
         return dataclasses.replace(
             self,
@@ -61,6 +64,7 @@ class Body:
             material=material if isinstance(material, str) else None,
             visible=visible if isinstance(visible, bool) else True,
             ghost=ghost if isinstance(ghost, bool) else self.reference,
+            group=group if isinstance(group, str) else None,
         )
 
 

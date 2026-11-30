@@ -13,6 +13,7 @@ const BOX = {
   rollback_index: 2,
 };
 const REBUILD = { timeout: 15_000 };
+const ZIP_PER_BODY = /-3mf-per-body\.zip$/;
 
 test.beforeEach(async ({ page, request }) => {
   await resetDocument(request, BOX);
@@ -36,11 +37,24 @@ test("Export saves the part as STL, 3MF or STEP, and the file is the part", asyn
   for (const [label, check] of formats) {
     await page.locator("#tool-export").click();
     const downloading = page.waitForEvent("download");
-    await page.locator("#context-menu button", { hasText: label }).click();
+    await page.locator("#context-menu button", { hasText: new RegExp(`^${label}$`) }).click();
     const download = await downloading;
     expect(download.suggestedFilename()).toMatch(new RegExp(`\\.${label.toLowerCase()}$`));
     check(fs.readFileSync(await download.path()));
   }
+
+  // A 3MF per body comes as one zip in a browser.
+  await page.locator("#tool-export").click();
+  const zipping = page.waitForEvent("download");
+  await page.locator("#context-menu button", { hasText: "3MF, a file per body" }).click();
+  const zip = await zipping;
+  expect(zip.suggestedFilename()).toMatch(ZIP_PER_BODY);
+  expect(
+    fs
+      .readFileSync(await zip.path())
+      .subarray(0, 2)
+      .toString(),
+  ).toBe("PK");
 });
 
 test("Export of an empty document says there is nothing to export", async ({ page, request }) => {

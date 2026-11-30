@@ -19,7 +19,7 @@ function featureOf(edits, index = 0) {
 const DOES_NOT_START_WITH = /does not start with a digit/;
 const ENTITIES_OR_POLYGON = /entities or polygon/;
 const LETTERS_DIGITS = /letters, digits/;
-const NEEDS_NAME_COLOR_OR = /needs name, color or material/;
+const NEEDS_NAME_COLOR_OR = /needs name, color, material or group/;
 const NO_PART = /no part/;
 const NO_PART_YET = /no part yet/;
 const NO_SKETCH = /no sketch/;
@@ -30,6 +30,9 @@ const TYPE = /type/;
 const UNKNOWN_SKETCH_ID = /unknown sketch id 'e1'/;
 const UNKNOWN_SKETCH_ID_2 = /unknown sketch id/;
 const UNKNOWN_VIEWER_COMMAND = /unknown viewer command/;
+const MUST_NOT_BE_EMPTY = /must not be empty/;
+const ALREADY_EXISTS = /already exists/;
+const NEEDS_THE_IDS = /needs the ids/;
 
 const sketch = { id: "s1", type: "sketch", plane: "XY", rect: { width: 40, height: 30 } };
 const extrude = { id: "e1", type: "extrude", profile: "s1", distance: 10 };
@@ -131,6 +134,105 @@ test("dragging a corner turns a rect sketch into a polygon and leaves the input 
 
 test("update_sketch refuses a feature that is not a sketch", () => {
   assert.throws(() => editsFor(box, { type: "update_sketch", id: "e1", polygon: [] }), NO_SKETCH);
+});
+
+test("set_body passes a group, and null takes the body out of it", () => {
+  assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", group: "Shell" }), [
+    { op: "set_body", id: "f2", group: "Shell" },
+  ]);
+  assert.deepEqual(editsFor(box, { type: "set_body", id: "f2", group: null }), [
+    { op: "set_body", id: "f2", group: null },
+  ]);
+});
+
+const tree = [
+  { id: "f2", group: "Arm" },
+  { id: "f4", group: "Arm/Upper" },
+  { id: "f6", group: "Armour" },
+  { id: "f8", group: null },
+];
+
+test("rename_group renames a group and its subgroups, saved ones too, as one batch", () => {
+  assert.deepEqual(
+    editsFor(box, {
+      type: "rename_group",
+      from: "Arm",
+      to: " Leg ",
+      bodies: tree,
+      groups: ["Arm/Empty", "Other"],
+    }),
+    [
+      { op: "set_body", id: "f2", group: "Leg" },
+      { op: "set_body", id: "f4", group: "Leg/Upper" },
+      { op: "set_groups", groups: ["Leg/Empty", "Other"] },
+    ],
+  );
+  // An empty saved group renames with set_groups alone.
+  assert.deepEqual(
+    editsFor(box, {
+      type: "rename_group",
+      from: "Other",
+      to: "Spare",
+      bodies: tree,
+      groups: ["Other"],
+    }),
+    [{ op: "set_groups", groups: ["Spare"] }],
+  );
+  assert.throws(
+    () =>
+      editsFor(box, { type: "rename_group", from: "Arm", to: "Leg/ ", bodies: tree, groups: [] }),
+    MUST_NOT_BE_EMPTY,
+  );
+});
+
+test("new_group saves the group and moves the chosen bodies into it", () => {
+  assert.deepEqual(
+    editsFor(box, { type: "new_group", path: "Arm / Lower", ids: ["f8"], groups: ["Other"] }),
+    [
+      { op: "set_groups", groups: ["Other", "Arm/Lower"] },
+      { op: "set_body", id: "f8", group: "Arm/Lower" },
+    ],
+  );
+  assert.deepEqual(editsFor(box, { type: "new_group", path: "Empty", groups: [] }), [
+    { op: "set_groups", groups: ["Empty"] },
+  ]);
+  assert.throws(
+    () => editsFor(box, { type: "new_group", path: "Other", groups: ["Other"] }),
+    ALREADY_EXISTS,
+  );
+});
+
+test("delete_group moves its bodies up a level and keeps the group above", () => {
+  assert.deepEqual(
+    editsFor(box, { type: "delete_group", path: "Arm/Upper", bodies: tree, groups: ["Arm/Upper"] }),
+    [
+      { op: "set_body", id: "f4", group: "Arm" },
+      { op: "set_groups", groups: ["Arm"] },
+    ],
+  );
+  assert.deepEqual(
+    editsFor(box, { type: "delete_group", path: "Arm", bodies: tree, groups: ["Arm/Upper"] }),
+    [
+      { op: "set_body", id: "f2", group: null },
+      { op: "set_body", id: "f4", group: null },
+      { op: "set_groups", groups: [] },
+    ],
+  );
+});
+
+test("move_to_group moves bodies into a group, or out of one with null, as one batch", () => {
+  assert.deepEqual(editsFor(box, { type: "move_to_group", ids: ["f2", "f4"], group: " Plate " }), [
+    { op: "set_body", id: "f2", group: "Plate" },
+    { op: "set_body", id: "f4", group: "Plate" },
+  ]);
+  assert.deepEqual(editsFor(box, { type: "move_to_group", ids: ["f2"], group: null }), [
+    { op: "set_body", id: "f2", group: null },
+  ]);
+  assert.throws(
+    () => editsFor(box, { type: "move_to_group", ids: ["f2"], group: "" }),
+    MUST_NOT_BE_EMPTY,
+  );
+  assert.throws(() => editsFor(box, { type: "move_to_group", ids: [], group: "A" }), NEEDS_THE_IDS);
 });
 
 test("set_body passes only the fields given", () => {

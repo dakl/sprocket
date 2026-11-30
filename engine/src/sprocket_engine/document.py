@@ -127,6 +127,7 @@ class Snapshot(TypedDict):
     parameters: JSONObject
     appearances: list[JSONObject]
     bodies: dict[str, JSONObject]
+    groups: list[str]
 
 
 @final
@@ -462,6 +463,24 @@ def _bodies_of(path: Path, data: JSONObject) -> dict[str, JSONObject]:
     return bodies
 
 
+def _body_ids(value: JSON) -> list[str]:
+    """One body id, or a list of them, as set_visibility takes it from JSON."""
+    given = value if isinstance(value, list) else [value]
+    body_ids = [item for item in given if isinstance(item, str)]
+    if len(body_ids) != len(given):
+        raise DocumentError("a body id must be a string")
+    if not body_ids:
+        raise DocumentError("set_visibility needs at least one body id")
+    return body_ids
+
+
+def _groups_of(path: Path, data: JSONObject) -> list[str]:
+    try:
+        return _check_groups(data.get("groups", []))
+    except DocumentError as exc:
+        raise DocumentError(f"{path}: {exc}") from None
+
+
 class Document:
     """One editable document, plus its revision, log and parameters.
 
@@ -481,6 +500,7 @@ class Document:
         path: Path | None = None,
         appearances: list[JSONObject] | None = None,
         bodies: dict[str, JSONObject] | None = None,
+        groups: list[str] | None = None,
     ) -> None:
         """Hold the given state. Nothing is checked here: `load` checks a file."""
         self.features: list[JSONObject] = list(features or [])
@@ -490,8 +510,17 @@ class Document:
         # "select": <selector>}].
         self.appearances: list[JSONObject] = list(appearances or [])
         # Settings per body, keyed by body id:
-        # {"name", "color", "visible", "ghost", "material"}.
-        self.bodies: dict[str, JSONObject] = dict(bodies or {})
+        # {"name", "color", "visible", "ghost", "material", "group"}.
+        # An entry with no feature of that id is left over from a delete made
+        # before deletes dropped it, so it is dropped here.
+        ids = {item for feature in self.features if isinstance(item := feature.get("id"), str)}
+        self.bodies: dict[str, JSONObject] = {
+            key: value for key, value in (bodies or {}).items() if key in ids
+        }
+        # Body groups made on their own, so they last while empty. A group a body
+        # names is there anyway, and so is every group above one: "Arm/Upper" is
+        # inside "Arm".
+        self.groups: list[str] = list(groups or [])
         self.revision: int = revision
         self.log: list[JSONObject] = list(log or [])
         self.path: Path | None = Path(path) if path else None
@@ -535,6 +564,7 @@ class Document:
             path=path,
             appearances=appearances,
             bodies=_bodies_of(path, data),
+            groups=_groups_of(path, data),
         )
         _ = resolve_parameters(document.parameters)  # fail at open, not at first build
         document.saved_sha256 = hashlib.sha256(raw_bytes).hexdigest()
@@ -550,6 +580,8 @@ class Document:
             "parameters": self.parameters,
             "appearances": [*self.appearances],
             "bodies": {**self.bodies},
+            # Only when set, so a file with no saved groups keeps its bytes.
+            **({"groups": [*self.groups]} if self.groups else {}),
             "revision": self.revision,
             "log": [*self.log],
         }
@@ -702,6 +734,7 @@ class Document:
             revision=self.revision,
             appearances=copy.deepcopy(self.appearances),
             bodies=copy.deepcopy(self.bodies),
+            groups=list(self.groups),
         )
         entries = [trial._apply_one(edit, author) for edit in edits]
 
@@ -710,6 +743,7 @@ class Document:
         self.parameters = trial.parameters
         self.appearances = trial.appearances
         self.bodies = trial.bodies
+        self.groups = trial.groups
         self.revision += 1
         for entry in entries:
             entry["revision"] = self.revision
@@ -729,6 +763,7 @@ class Document:
                 "parameters": self.parameters,
                 "appearances": self.appearances,
                 "bodies": self.bodies,
+                "groups": self.groups,
             }
         )
 
@@ -750,6 +785,7 @@ class Document:
         self.parameters = copy.deepcopy(snapshot["parameters"])
         self.appearances = copy.deepcopy(snapshot["appearances"])
         self.bodies = copy.deepcopy(snapshot["bodies"])
+        self.groups = list(snapshot["groups"])
         self.revision += 1
         if log:
             self.log.append(
@@ -762,8 +798,8 @@ class Document:
             )
         return self.revision
 
-    def set_visibility(self, body_id: str, visible: JSON = None, ghost: JSON = None) -> int:
-        """Shows, hides or ghosts one body.
+    def set_visibility(self, body_id: JSON, visible: JSON = None, ghost: JSON = None) -> int:
+        """Shows, hides or ghosts one body, or a list of them as one change.
 
         A ghost draws translucent, with faint edges. This is view state, saved
         with the document but not an edit, so it adds nothing to the log. The
@@ -772,7 +808,8 @@ class Document:
         is stored only where it differs from that default. The flags come from
         JSON, so they are checked here.
         """
-        index = self.index_of(body_id)
+        body_ids = _body_ids(body_id)
+        indices = [self.index_of(item) for item in body_ids]
         if visible is None and ghost is None:
             message = "set_visibility needs 'visible' or 'ghost'"
             raise DocumentError(message)
@@ -780,6 +817,14 @@ class Document:
             if value is not None and not isinstance(value, bool):
                 message = f"'{name}' must be true or false"
                 raise DocumentError(message)
+        for one, index in zip(body_ids, indices, strict=True):
+            reference = self.features[index].get("type") == "reference"
+            self._show(one, reference=reference, visible=visible, ghost=ghost)
+        self.revision += 1
+        return self.revision
+
+    def _show(self, body_id: str, *, reference: bool, visible: JSON, ghost: JSON) -> None:
+        """Stores one body's visible and ghost flags, each only where it is not the default."""
         settings: JSONObject = dict(self.bodies.get(body_id, {}))
         if visible is not None:
             _ = settings.pop("visible", None)
@@ -787,14 +832,12 @@ class Document:
                 settings["visible"] = False
         if ghost is not None:
             _ = settings.pop("ghost", None)
-            if ghost != (self.features[index].get("type") == "reference"):
+            if ghost != reference:
                 settings["ghost"] = ghost
         if settings:
             self.bodies[body_id] = settings
         else:
             _ = self.bodies.pop(body_id, None)
-        self.revision += 1
-        return self.revision
 
     def _apply_one(self, edit: JSON, author: str) -> JSONObject:
         if not isinstance(edit, dict):
@@ -810,12 +853,13 @@ class Document:
             "edit_sketch": self._edit_sketch,
             "set_body": self._set_body,
             "set_appearances": self._set_appearances,
+            "set_groups": self._set_groups,
         }
         handler = handlers.get(kind) if isinstance(kind, str) else None
         if handler is None:
             raise DocumentError(
                 f"unknown edit op {kind!r} (known: insert, update, delete, move, "
-                "set_rollback, set_parameter, edit_sketch, set_body, set_appearances)"
+                "set_rollback, set_parameter, edit_sketch, set_body, set_appearances, set_groups)"
             )
         detail = handler(edit)
         return {"author": author, "action": kind, "at": _now(), **detail}
@@ -875,6 +919,10 @@ class Document:
                 "still reference it"
             )
         del self.features[index]
+        # A body's settings are keyed by the id of the feature that starts it. Left
+        # behind, they would dress the next feature to get that id. Undo brings
+        # them back, since the snapshot holds the bodies table.
+        _ = self.bodies.pop(str(feature_id), None)
         if index < self.rollback_index:
             self.rollback_index -= 1
         return {"feature_id": feature_id, "index": index}
@@ -1076,7 +1124,7 @@ class Document:
                 )
 
     def _set_body(self, edit: JSONObject) -> JSONObject:
-        """Changes one body's name or colour.
+        """Changes one body's name, colour, material or group.
 
         A field set to None goes back to its default. The body id is the id of
         the feature that started the body, which need not be built yet.
@@ -1089,7 +1137,7 @@ class Document:
         if "visible" in edit or "ghost" in edit:
             raise DocumentError("visibility is view state, not an edit: use set_visibility")
         settings = dict(self.bodies.get(body_id, {}))
-        for name in ("name", "color", "material"):
+        for name in BODY_EDIT_FIELDS:
             if name not in edit:
                 continue
             if edit[name] is None:
@@ -1103,8 +1151,13 @@ class Document:
             _ = self.bodies.pop(body_id, None)
         return {
             "body": body_id,
-            **{name: edit[name] for name in ("name", "color", "material") if name in edit},
+            **{name: edit[name] for name in BODY_EDIT_FIELDS if name in edit},
         }
+
+    def _set_groups(self, edit: JSONObject) -> JSONObject:
+        """Replaces the saved body groups, the ones that last while empty."""
+        self.groups = _check_groups(edit.get("groups"))
+        return {"groups": [*self.groups]}
 
     def _set_appearances(self, edit: JSONObject) -> JSONObject:
         """Replaces the face colours with `edit["appearances"]`.
@@ -1218,26 +1271,53 @@ def _check_appearances(appearances: JSON) -> list[JSONObject]:
     return checked
 
 
+# The body settings `set_body` changes as a logged edit. A group names the
+# bodies that export together, as one 3MF per group. A group is a path:
+# "Arm/Upper" is the group Upper inside the group Arm.
+BODY_EDIT_FIELDS = ("name", "color", "material", "group")
+
+
 def _check_body_settings(settings: JSON) -> JSONObject:
     if not isinstance(settings, dict):
         raise DocumentError("body settings must be a JSON object")
-    unknown = set(settings) - {"name", "color", "visible", "ghost", "material"}
+    unknown = set(settings) - {"name", "color", "visible", "ghost", "material", "group"}
     if unknown:
         raise DocumentError(
             f"unknown body settings {sorted(unknown)} (known: name, color, visible, "
-            "ghost, material)"
+            "ghost, material, group)"
         )
     material = settings.get("material")
     if "material" in settings and (not isinstance(material, str) or material not in PRESETS):
         raise DocumentError(f"unknown material {material!r} (known: {', '.join(PRESETS)})")
     if "name" in settings and not (isinstance(settings["name"], str) and settings["name"]):
         raise DocumentError("a body name must be a non-empty string")
+    if "group" in settings:
+        _ = _check_group_path(settings["group"])
     if "color" in settings and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(settings["color"])):
         raise DocumentError(f"a body color must be #rrggbb, not {settings['color']!r}")
     for name in ("visible", "ghost"):
         if name in settings and not isinstance(settings[name], bool):
             raise DocumentError(f"a body's {name} must be true or false")
     return settings
+
+
+def _check_group_path(group: JSON) -> str:
+    """A group is "Name" or "Parent/Name": non-empty parts joined by "/"."""
+    if not isinstance(group, str) or not all(part.strip() for part in group.split("/")):
+        raise DocumentError(
+            f"a body group must be a name, or names joined by '/' such as 'Arm/Upper', "
+            f"not {group!r}"
+        )
+    return group
+
+
+def _check_groups(groups: JSON) -> list[str]:
+    if not isinstance(groups, list):
+        raise DocumentError("'groups' must be a list of group names")
+    names = [_check_group_path(group) for group in groups]
+    if len(set(names)) != len(names):
+        raise DocumentError("'groups' names a group twice")
+    return names
 
 
 def _named(value: JSON, keys: tuple[str, ...]) -> list[str]:

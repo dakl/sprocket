@@ -131,8 +131,8 @@ def find_bodies(features: list[JSONObject], ctx: Context) -> list[Body]:
 def with_settings(bodies: list[Body], settings: JSONObject) -> list[Body]:
     """Each body with the document's settings for it.
 
-    The settings are name, colour, finish, visibility, and whether the body
-    draws as a ghost. A reference body does by default.
+    The settings are name, colour, finish, export group, visibility, and
+    whether the body draws as a ghost. A reference body does by default.
     """
     merged: list[Body] = []
     for body in bodies:

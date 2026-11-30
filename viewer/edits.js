@@ -20,6 +20,10 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     "update_sketch_entities",
     "update_feature",
     "set_body",
+    "rename_group",
+    "new_group",
+    "delete_group",
+    "move_to_group",
     "set_parameter",
     "new_document",
   ];
@@ -32,14 +36,20 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
    *   | { op: "delete", id: string }
    *   | { op: "set_parameter", name: string, value: number | string | null }
    *   | { op: "set_body", id: string, [field: string]: unknown }
-   *   | { op: "set_rollback", index: number }} Edit
+   *   | { op: "set_rollback", index: number }
+   *   | { op: "set_groups", groups: string[] }} Edit
    * @typedef {{ features: Feature[], rollbackIndex: number }} DocState
    * @typedef {{ sketch: string, bounded_by?: unknown, inside?: unknown }} Profile
    *
    * A gesture as the app or the page sends it. Each rule still checks the
    * fields it needs: the sender is another process.
    * @typedef {{ type: "set_parameter", name: string, value?: number | string | null }} SetParameter
-   * @typedef {{ type: "set_body", id: string, name?: string, color?: string | null, material?: string | null }} SetBody
+   * @typedef {{ type: "set_body", id: string, name?: string, color?: string | null, material?: string | null, group?: string | null }} SetBody
+   * @typedef {{ id: string, group?: string | null }} BodyGroup
+   * @typedef {{ type: "rename_group", from: string, to: string, bodies: BodyGroup[], groups: string[] }} RenameGroup
+   * @typedef {{ type: "new_group", path: string, groups: string[], ids?: string[] }} NewGroup
+   * @typedef {{ type: "delete_group", path: string, bodies: BodyGroup[], groups: string[] }} DeleteGroup
+   * @typedef {{ type: "move_to_group", ids: string[], group: string | null }} MoveToGroup
    * @typedef {{ type: "set_rollback", index: number }} SetRollback
    * @typedef {{ type: "extrude_face", distance: number | string, face?: unknown, point?: Vec3, normal?: Vec3 }} ExtrudeFace
    * @typedef {{ type: "add_sketch", plane: unknown, entities?: Entity[], constraints?: Constraint[], polygon?: Uv[] }} AddSketch
@@ -50,7 +60,8 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
    * @typedef {{ type: "update_feature", id: string, feature: Feature }} UpdateFeature
    * @typedef {{ type: "new_document" }} NewDocument
    * @typedef {SetParameter | SetBody | SetRollback | ExtrudeFace | AddSketch | ExtrudeSketch
-   *   | AddFeature | UpdateSketch | UpdateSketchEntities | UpdateFeature | NewDocument} Gesture
+   *   | AddFeature | UpdateSketch | UpdateSketchEntities | UpdateFeature | NewDocument
+   *   | RenameGroup | NewGroup | DeleteGroup | MoveToGroup} Gesture
    */
 
   /**
@@ -70,6 +81,38 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     if (missing.length > 0) {
       fail(`${message.type} needs ${missing.join(", ")}`);
     }
+  }
+
+  /// A group path with each part trimmed: " Arm / Upper " is "Arm/Upper".
+  /** @param {unknown} text */
+  function groupPath(text) {
+    const parts = typeof text === "string" ? text.split("/").map((part) => part.trim()) : [];
+    if (parts.length === 0 || parts.some((part) => !part)) {
+      fail("a group name must not be empty");
+    }
+    return parts.join("/");
+  }
+
+  /// Whether `group` is `path` or inside it.
+  /**
+   * @param {unknown} group
+   * @param {string} path
+   */
+  function isUnder(group, path) {
+    return typeof group === "string" && (group === path || group.startsWith(`${path}/`));
+  }
+
+  /** @param {string[]} list */
+  function unique(list) {
+    return [...new Set(list)];
+  }
+
+  /**
+   * @param {string[]} a
+   * @param {string[]} b
+   */
+  function sameList(a, b) {
+    return a.length === b.length && a.every((item, index) => item === b[index]);
   }
 
   /// `f<n>`, counting on from the features that remain, skipping any id in use.
@@ -148,21 +191,102 @@ const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
       ];
     },
 
-    /// Names, colours or finishes one body. Only the fields given change. Showing and
+    /// Names, colours, finishes or groups one body. Only the fields given change. Showing and
     /// hiding is view state, sent as the daemon's set_visibility instead.
     set_body(_state, message) {
       require_(message, "id");
       /** @type {Extract<Edit, { op: "set_body" }>} */
       const edit = { op: "set_body", id: message.id };
-      for (const name of /** @type {const} */ (["name", "color", "material"])) {
+      for (const name of /** @type {const} */ (["name", "color", "material", "group"])) {
         if (name in message) {
           edit[name] = message[name];
         }
       }
       if (Object.keys(edit).length === 2) {
-        fail("set_body needs name, color or material");
+        fail("set_body needs name, color, material or group");
       }
       return [edit];
+    },
+
+    // Group gestures. A group is a path: "Arm/Upper" is Upper inside Arm. Each
+    // gesture is one batch of edits, so it is one undo step. `bodies` is
+    // [{id, group}] for every body, and `groups` is the document's saved groups,
+    // the ones that last while empty.
+
+    /// Renames the group `from` to the path `to`, its subgroups with it.
+    /// Renaming onto an existing group merges the two.
+    rename_group(_state, message) {
+      require_(message, "from", "to", "bodies", "groups");
+      const to = groupPath(message.to);
+      /** @param {string} group */
+      const moved = (group) =>
+        isUnder(group, message.from) ? to + group.slice(message.from.length) : group;
+      /** @type {Edit[]} */
+      const edits = message.bodies.flatMap(({ id, group }) =>
+        typeof group === "string" && isUnder(group, message.from)
+          ? [{ op: "set_body", id, group: moved(group) }]
+          : [],
+      );
+      const groups = unique(message.groups.map(moved));
+      if (!sameList(groups, message.groups)) {
+        edits.push({ op: "set_groups", groups });
+      }
+      if (edits.length === 0) {
+        fail(`rename_group found nothing in ${message.from}`);
+      }
+      return edits;
+    },
+
+    /// Makes the group `path`, saved so it lasts while empty, and moves the
+    /// bodies `ids` (perhaps none) into it.
+    new_group(_state, message) {
+      require_(message, "path", "groups");
+      const path = groupPath(message.path);
+      /** @type {Edit[]} */
+      const edits = message.groups.includes(path)
+        ? []
+        : [{ op: "set_groups", groups: [...message.groups, path] }];
+      for (const id of message.ids || []) {
+        edits.push({ op: "set_body", id, group: path });
+      }
+      if (edits.length === 0) {
+        fail(`the group ${path} already exists`);
+      }
+      return edits;
+    },
+
+    /// Deletes the group `path` and its subgroups. Their bodies move up into
+    /// the group above, or out of any group. The group above is saved, so it
+    /// does not vanish when this was all it held.
+    delete_group(_state, message) {
+      require_(message, "path", "bodies", "groups");
+      const parent = message.path.includes("/")
+        ? message.path.slice(0, message.path.lastIndexOf("/"))
+        : null;
+      /** @type {Edit[]} */
+      const edits = message.bodies
+        .filter((body) => isUnder(body.group, message.path))
+        .map((body) => ({ op: "set_body", id: body.id, group: parent }));
+      const groups = message.groups.filter((group) => !isUnder(group, message.path));
+      if (parent && !groups.includes(parent)) {
+        groups.push(parent);
+      }
+      if (!sameList(groups, message.groups)) {
+        edits.push({ op: "set_groups", groups });
+      }
+      return edits;
+    },
+
+    /// Moves bodies into a group, a new one or an existing one, or out of any
+    /// group with `group: null`: what a drop in the tree does. One set_body per
+    /// body, sent as one batch, so a drop is one undo step.
+    move_to_group(_state, message) {
+      require_(message, "ids", "group");
+      if (!(Array.isArray(message.ids) && message.ids.length > 0)) {
+        fail("move_to_group needs the ids of the bodies to move");
+      }
+      const group = message.group === null ? null : groupPath(message.group);
+      return message.ids.map((id) => ({ op: "set_body", id, group }));
     },
 
     set_rollback(state, message) {

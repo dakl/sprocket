@@ -12,12 +12,15 @@ async function rpc(request, method, params = {}) {
 /// Puts the shared document to `document` ({features, rollback_index}), through
 /// the same edit API an agent uses. The server outlives the tests, so each one
 /// starts from here.
+/// Deleting a feature also drops its body settings, so none carry over.
 async function resetDocument(request, document) {
   const current = await rpc(request, "get_document");
   const edits = [
     ...current.features.map((feature) => ({ op: "delete", id: feature.id })).reverse(),
     ...document.features.map((feature) => ({ op: "insert", feature })),
     { op: "set_rollback", index: document.rollback_index },
+    // Saved body groups outlive their bodies, so they are cleared too.
+    ...(current.groups?.length ? [{ op: "set_groups", groups: [] }] : []),
   ];
   await rpc(request, "apply_edit", { edits });
   // Newest first: a parameter defined later may be an expression over an earlier one.

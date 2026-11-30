@@ -229,7 +229,7 @@
     .timeline-chip.timeline-chip-changed { animation: changed-glow 1.8s ease-out; }
 
     /* Right-click menu on a face or a body row, and the colour popover. */
-    #context-menu, #colour-popover {
+    #context-menu, #colour-popover, #group-popover {
       position: fixed;
       background: rgba(36, 36, 36, 0.97);
       border: 1px solid #555;
@@ -248,6 +248,20 @@
     }
     #context-menu button:hover, #context-menu button:focus { background: #2f5d8a; outline: none; }
     #colour-popover { padding: 10px; width: 196px; }
+    #group-popover { padding: 10px; width: 220px; }
+    #group-popover .popover-title { color: #bbb; font-size: 12px; margin-bottom: 8px; }
+    #group-popover form { display: flex; flex-direction: column; gap: 8px; }
+    #group-popover .group-name-row { display: flex; gap: 6px; }
+    #group-popover .group-parent-row, #group-popover .group-move-row { display: flex; align-items: center; gap: 6px; color: #bbb; font-size: 12px; }
+    #group-popover select {
+      flex: 1; min-width: 0; background: #1e1e1e; color: #eee; border: 1px solid #555; border-radius: 4px;
+      font: 12px -apple-system, sans-serif; padding: 3px 4px;
+    }
+    #group-popover input[type="text"] {
+      flex: 1; min-width: 0; background: #1e1e1e; color: #eee; border: 1px solid #555; border-radius: 4px;
+      font: 12px -apple-system, sans-serif; padding: 4px 6px;
+    }
+    #group-popover button { background: #2f5d8a; color: #fff; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
     #colour-popover .popover-title { color: #bbb; font-size: 12px; margin-bottom: 8px; }
     #colour-popover .palette, #colour-popover .recent { display: grid; grid-template-columns: repeat(6, 26px); gap: 6px; }
     #colour-popover .swatch {
@@ -460,6 +474,8 @@
       border-radius: 0 6px 6px 0;
       font: 12px -apple-system, sans-serif;
       color: #ddd;
+      /* WebKit (the app's web view) needs the prefix, else a drag selects row text. */
+      -webkit-user-select: none;
       user-select: none;
       z-index: 5;
     }
@@ -495,6 +511,14 @@
 
     .browser-row:hover { background: #2c2c2c; }
     .browser-row.selected { background: #33443c; }
+    /* Dragging a body row: the row being dragged, and the row it would drop on. */
+    .browser-row.drag-source { opacity: 0.45; }
+    .browser-row.drop-target { background: #2f5d8a; outline: 1px solid #5bb8e0; outline-offset: -1px; }
+    #drag-label {
+      position: fixed; z-index: 40; pointer-events: none; display: none;
+      background: rgba(36, 36, 36, 0.95); border: 1px solid #5bb8e0; border-radius: 4px;
+      color: #eee; font: 12px -apple-system, sans-serif; padding: 2px 8px;
+    }
 
     .browser-caret {
       flex: 0 0 auto;
@@ -530,6 +554,7 @@
     .browser-param.name { flex: 1 1 auto; }
     .browser-button { flex: 0 0 auto; padding: 0 5px; color: #999; cursor: pointer; }
     .browser-button:hover { color: #5be0a0; }
+    .browser-button.disabled { color: #555; cursor: default; }
     .browser-label {
       flex: 1;
       overflow: hidden;
@@ -745,6 +770,15 @@
     <button id="section-flip">Flip</button>
   </div>
   <div id="context-menu" role="menu"></div>
+  <div id="drag-label"></div>
+  <div id="group-popover" role="dialog" aria-label="Body group">
+    <div class="popover-title"></div>
+    <form>
+      <label class="group-parent-row">Inside <select id="group-parent" aria-label="Parent group"></select></label>
+      <div class="group-name-row"><input type="text" id="group-name" placeholder="Group name" aria-label="Group name" /><button type="submit">Set</button></div>
+      <label class="group-move-row"><input type="checkbox" id="group-move" /> <span></span></label>
+    </form>
+  </div>
   <div id="colour-popover" role="dialog" aria-label="Colour">
     <div class="popover-title"></div>
     <div class="palette"></div>
@@ -1981,16 +2015,19 @@
         call = () => rpcCall("set_appearances", { appearances: message.appearances, author: "viewer", base_revision: message.base_revision });
       } else if (message.type === "set_visibility") {
         // View state, not an edit: undoable, but no log entry or timeline row.
-        call = () => rpcCall("set_visibility", { id: message.id, visible: message.visible, ghost: message.ghost });
+        // `ids` (a body group's eye) changes several bodies as one undo step.
+        const ids = message.ids || [message.id];
+        const target = message.ids ? { ids } : { id: message.id };
+        call = () => rpcCall("set_visibility", { ...target, visible: message.visible, ghost: message.ghost });
         // Shown before the engine answers. Its answer carries every body's
-        // settings and redraws again from those; a refusal puts the body back.
-        const body = (lastParsedMesh?.header.bodies || []).find((item) => item.id === message.id);
-        if (body) {
-          const was = { id: body.id, visible: body.visible !== false, ghost: body.ghost ?? body.reference };
-          redrawBodies([{ id: body.id, visible: message.visible ?? was.visible, ghost: message.ghost ?? was.ghost }]);
+        // settings and redraws again from those; a refusal puts the bodies back.
+        const changed = (lastParsedMesh?.header.bodies || []).filter((item) => ids.includes(item.id));
+        if (changed.length) {
+          const was = changed.map((body) => ({ id: body.id, visible: body.visible !== false, ghost: body.ghost ?? body.reference }));
+          redrawBodies(was.map((body) => ({ id: body.id, visible: message.visible ?? body.visible, ghost: message.ghost ?? body.ghost })));
           const send = call;
           call = () => send().catch((error) => {
-            redrawBodies([was]);
+            redrawBodies(was);
             throw error;
           });
         }
@@ -3037,14 +3074,16 @@
     // message goes to Swift, which opens its own save panel.
     const toolExportEl = document.getElementById("tool-export");
     const EXPORT_FORMATS = [["STL", "stl"], ["3MF", "3mf"], ["STEP", "step"]];
-    async function exportPart(format) {
+    /// `split` ("body" or "group") writes one 3MF per body or per body group: into
+    /// a folder the app asks for, or as one .zip in a browser.
+    async function exportPart(format, split) {
       if (!mesh) return showNotice("There is no part to export yet");
       if (hasSwiftBridge()) {
-        window.webkit.messageHandlers.sprocket.postMessage({ type: "export", format });
+        window.webkit.messageHandlers.sprocket.postMessage(split ? { type: "export", format, split } : { type: "export", format });
         return;
       }
       try {
-        const response = await fetch("/export?format=" + format);
+        const response = await fetch("/export?format=" + format + (split ? "&split=" + split : ""));
         if (!response.ok) throw new Error((await response.json()).error);
         const disposition = response.headers.get("Content-Disposition") || "";
         const link = document.createElement("a");
@@ -3062,7 +3101,11 @@
     toolExportEl.addEventListener("click", () => {
       if (sketchStage || extrudeArmed) return;
       const box = toolExportEl.getBoundingClientRect();
-      openMenu(box.left, box.bottom + 6, "Export part as", EXPORT_FORMATS.map(([label, format]) => ({ label, action: () => exportPart(format) })));
+      openMenu(box.left, box.bottom + 6, "Export part as", [
+        ...EXPORT_FORMATS.map(([label, format]) => ({ label, action: () => exportPart(format) })),
+        { label: "3MF, a file per body", action: () => exportPart("3mf", "body") },
+        bodyGroups().length ? { label: "3MF, a file per group", action: () => exportPart("3mf", "group") } : null,
+      ]);
     });
 
     // Clears the document to zero features. No confirmation, because Swift
@@ -3083,6 +3126,7 @@
     let gridVisible = true;
     let browserFeatures = [];
     let documentParameters = {}; // the document's named parameters, as stored: numbers and "=expressions"
+    let documentGroups = []; // the document's saved body groups, the ones that last while empty
 
     // Three eyes: filled is shown, dashed a ghost (a body drawn translucent),
     // struck through hidden. The filled eye's pupil is a hole, so it reads on
@@ -3158,6 +3202,101 @@
       renderBrowser();
     }
 
+    // Drag and drop of body rows. Pointer events rather than HTML5 drag, which
+    // behaves differently inside the app's WKWebView. A press that moves less
+    // than DRAG_START pixels stays a click. A drop is one move_to_group gesture:
+    //   on a group row       the body joins that group
+    //   on a lone body row   both bodies go into a new group, named in the popover
+    //   on the Bodies row    the body leaves its group
+    const DRAG_START = 5;
+    const dragLabelEl = document.getElementById("drag-label");
+    let bodyDrag = null; // {body, x, y, row, started, target, targetKey}
+    let swallowClick = false;
+
+    /// What dropping `body` on `row` would do, or null when it does nothing.
+    function dropAction(body, row) {
+      const target = row && row.__drop;
+      if (!target) return null;
+      if (target.kind === "group" && target.group !== body.group) {
+        return () => sendCommand({ type: "move_to_group", ids: [body.id], group: target.group });
+      }
+      if (target.kind === "body" && target.body.id !== body.id) {
+        if (target.body.group) {
+          if (target.body.group === body.group) return null;
+          return () => sendCommand({ type: "move_to_group", ids: [body.id], group: target.body.group });
+        }
+        return (x, y) => showGroupPopover(x, y, { ids: [target.body.id, body.id], group: null }, "New group for " + target.body.name + " and " + body.name, "");
+      }
+      if (target.kind === "ungroup" && body.group) {
+        return () => sendCommand({ type: "move_to_group", ids: [body.id], group: null });
+      }
+      return null;
+    }
+
+    function startBodyDrag(event, body, row) {
+      if (event.button !== 0 || body.reference) return;
+      bodyDrag = { body, x: event.clientX, y: event.clientY, row, started: false, target: null };
+    }
+
+    /// Ends the drag. A drop event applies the drop; null cancels it.
+    function endBodyDrag(drop) {
+      const drag = bodyDrag;
+      bodyDrag = null;
+      if (!drag || !drag.started) return;
+      drag.row.classList.remove("drag-source");
+      if (drag.target) drag.target.classList.remove("drop-target");
+      dragLabelEl.style.display = "none";
+      if (!drop) return;
+      // The click that follows this release is the end of a drag, not a pick.
+      swallowClick = true;
+      setTimeout(() => (swallowClick = false), 0);
+      const action = drag.target && dropAction(drag.body, drag.target);
+      if (action) action(drop.clientX, drop.clientY);
+    }
+
+    window.addEventListener("pointermove", (event) => {
+      if (!bodyDrag) return;
+      // A release the window never saw (outside it, or a system gesture) leaves
+      // no button down: the drag is over.
+      if (event.buttons === 0) return endBodyDrag(null);
+      if (!bodyDrag.started) {
+        if (Math.hypot(event.clientX - bodyDrag.x, event.clientY - bodyDrag.y) < DRAG_START) return;
+        bodyDrag.started = true;
+        bodyDrag.row.classList.add("drag-source");
+        dragLabelEl.textContent = bodyDrag.body.name;
+        dragLabelEl.style.display = "block";
+      }
+      dragLabelEl.style.left = event.clientX + 12 + "px";
+      dragLabelEl.style.top = event.clientY + 8 + "px";
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      const row = under && under.closest(".browser-row");
+      const target = dropAction(bodyDrag.body, row) ? row : null;
+      if (target !== bodyDrag.target) {
+        if (bodyDrag.target) bodyDrag.target.classList.remove("drop-target");
+        if (target) target.classList.add("drop-target");
+        bodyDrag.target = target;
+        bodyDrag.targetKey = target ? target.__dropKey : null;
+      }
+    });
+
+    window.addEventListener("pointerup", (event) => endBodyDrag(event));
+    window.addEventListener("pointercancel", () => endBodyDrag(null));
+    // Escape during a drag cancels it, and does nothing else.
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !bodyDrag || !bodyDrag.started) return;
+      event.stopPropagation();
+      event.preventDefault();
+      endBodyDrag(null);
+    }, true);
+
+    window.addEventListener("click", (event) => {
+      if (swallowClick) {
+        event.stopPropagation();
+        event.preventDefault();
+        swallowClick = false;
+      }
+    }, true);
+
     function renderBrowser() {
       const tree = document.getElementById("browser-tree");
       tree.innerHTML = "";
@@ -3189,6 +3328,16 @@
         if (options.onClick) label.addEventListener("click", options.onClick);
         row.appendChild(label);
 
+        if (options.button) {
+          // A text button at the row's right end, such as the Bodies row's "New".
+          const button = document.createElement("span");
+          button.className = "browser-button" + (options.button.onClick ? "" : " disabled");
+          button.textContent = options.button.label;
+          button.title = options.button.title;
+          if (options.button.onClick) button.addEventListener("click", options.button.onClick);
+          row.appendChild(button);
+        }
+
         if (options.onColor) {
           // The browser's own colour picker. A change sends one set_body edit.
           const swatch = document.createElement("input");
@@ -3198,6 +3347,25 @@
           swatch.value = options.color || "#" + PART_COLOUR.toString(16).padStart(6, "0");
           swatch.addEventListener("change", () => options.onColor(swatch.value));
           row.appendChild(swatch);
+        }
+
+        // Drag and drop: `drop` says what the row takes, `dragBody` what it carries.
+        // A new mesh redraws the tree mid-drag, so a drag in progress finds its
+        // rows again by key.
+        if (options.drop) {
+          row.__drop = options.drop;
+          row.__dropKey = options.drop.kind === "group" ? "group:" + options.drop.group : options.drop.kind === "body" ? "body:" + options.drop.body.id : options.drop.kind;
+        }
+        if (options.dragBody) row.addEventListener("pointerdown", (event) => startBodyDrag(event, options.dragBody, row));
+        if (bodyDrag && bodyDrag.started) {
+          if (options.dragBody && options.dragBody.id === bodyDrag.body.id) {
+            row.classList.add("drag-source");
+            bodyDrag.row = row;
+          }
+          if (row.__dropKey && row.__dropKey === bodyDrag.targetKey) {
+            row.classList.add("drop-target");
+            bodyDrag.target = row;
+          }
         }
 
         if (options.onContextMenu) {
@@ -3266,6 +3434,16 @@
         depth: 1,
         group: "bodies",
         label: "Bodies",
+        drop: { kind: "ungroup" },
+        // A new group goes inside the selected body's group, and can take that body with it.
+        button: mesh && {
+          label: "New",
+          title: "New group",
+          onClick: (event) => {
+            const body = selectedPartBody();
+            openNewGroup(event.clientX, event.clientY, (body && body.group) || "", body);
+          },
+        },
         dim: !mesh,
         visible: Boolean(mesh) && bodyVisible,
         onToggle: () => {
@@ -3282,22 +3460,79 @@
         if (!bodies.length) {
           addRow({ depth: 2, label: "Body1", visible: bodyVisible, onToggle: () => { bodyVisible = !bodyVisible; applyVisibility(); renderBrowser(); } });
         }
+        // A body group is a row of its own, where its first body would be, with
+        // its bodies and subgroups under it ("Arm/Upper" is Upper inside Arm).
+        // Saved groups that hold no body come last. A group's eye hides or shows
+        // every body inside it as one undo step: it shows them when any is
+        // hidden, else hides them.
+        const root = { path: "", items: [], nodes: new Map(), bodies: [] };
+        const nodeFor = (path) => {
+          let node = root;
+          for (const part of path.split("/")) {
+            const childPath = node.path ? node.path + "/" + part : part;
+            let child = node.nodes.get(part);
+            if (!child) {
+              child = { path: childPath, items: [], nodes: new Map(), bodies: [] };
+              node.nodes.set(part, child);
+              node.items.push({ node: child });
+            }
+            node = child;
+          }
+          return node;
+        };
         for (const body of bodies) {
-          addRow({
-            depth: 2,
-            label: body.name + (body.reference ? " (reference)" : ""),
-            visible: body.visible !== false,
-            ghost: bodyDisplay(body) === "ghost",
-            dim: body.reference,
-            onToggle: () => sendCommand({ type: "set_visibility", id: body.id, visible: body.visible === false }),
-            onGhost: () => sendCommand({ type: "set_visibility", id: body.id, ghost: bodyDisplay(body) !== "ghost" }),
-            selected: !body.reference && selectedBodyId === body.id,
-            onClick: body.reference ? null : () => selectBody(body.id),
-            color: body.color,
-            onColor: body.reference ? null : (color) => sendCommand({ type: "set_body", id: body.id, color }),
-            onContextMenu: (event) => openBodyMenu(event.clientX, event.clientY, body),
-          });
+          const node = body.group && !body.reference ? nodeFor(body.group) : root;
+          node.items.push({ body });
         }
+        for (const group of documentGroups) nodeFor(group);
+        const membersOf = (node) => [
+          ...node.items.filter((item) => item.body).map((item) => item.body),
+          ...node.items.filter((item) => item.node).flatMap((item) => membersOf(item.node)),
+        ];
+        const addLevel = (node, depth) => {
+          for (const item of node.items) {
+            if (item.body) {
+              addBodyRow(item.body, depth);
+              continue;
+            }
+            const path = item.node.path;
+            const key = "body-group:" + path;
+            const members = membersOf(item.node);
+            const allShown = members.every((body) => body.visible !== false);
+            addRow({
+              depth,
+              group: key,
+              label: groupLeaf(path),
+              visible: allShown,
+              noEye: !members.length,
+              dim: !members.length,
+              onToggle: () => sendCommand({ type: "set_visibility", ids: members.map((body) => body.id), visible: !allShown }),
+              onContextMenu: (event) => openGroupRowMenu(event.clientX, event.clientY, path),
+              drop: { kind: "group", group: path },
+            });
+            if (!collapsedGroups.has(key)) addLevel(item.node, depth + 1);
+          }
+        };
+        addLevel(root, 2);
+      }
+
+      function addBodyRow(body, depth) {
+        addRow({
+          depth,
+          label: body.name + (body.reference ? " (reference)" : ""),
+          visible: body.visible !== false,
+          ghost: bodyDisplay(body) === "ghost",
+          dim: body.reference,
+          onToggle: () => sendCommand({ type: "set_visibility", id: body.id, visible: body.visible === false }),
+          onGhost: () => sendCommand({ type: "set_visibility", id: body.id, ghost: bodyDisplay(body) !== "ghost" }),
+          selected: !body.reference && selectedBodyId === body.id,
+          onClick: body.reference ? null : () => selectBody(body.id),
+          color: body.color,
+          onColor: body.reference ? null : (color) => sendCommand({ type: "set_body", id: body.id, color }),
+          onContextMenu: (event) => openBodyMenu(event.clientX, event.clientY, body),
+          dragBody: body.reference ? null : body,
+          drop: body.reference ? null : { kind: "body", body },
+        });
       }
 
       addRow({ depth: 1, group: "parameters", label: "Parameters", noEye: true, dim: !Object.keys(documentParameters).length });
@@ -3443,9 +3678,11 @@
         .then((document) => {
           sawRevision(document.revision);
           const next = document.parameters || {};
-          if (JSON.stringify(next) === JSON.stringify(documentParameters)) return;
+          const groups = document.groups || [];
+          if (JSON.stringify(next) === JSON.stringify(documentParameters) && JSON.stringify(groups) === JSON.stringify(documentGroups)) return;
           // A box being typed in keeps its text: the rebuild that follows an add repaints around it.
           documentParameters = next;
+          documentGroups = groups;
           renderBrowser();
         })
         .catch(() => {});
@@ -3940,6 +4177,13 @@
     // set_body for a body. So they are undoable, logged, and an agent sees them.
     const contextMenuEl = document.getElementById("context-menu");
     const colourPopoverEl = document.getElementById("colour-popover");
+    const groupPopoverEl = document.getElementById("group-popover");
+    const groupNameEl = document.getElementById("group-name");
+    const groupParentEl = document.getElementById("group-parent");
+    const groupMoveEl = document.getElementById("group-move");
+    // What the group popover's name goes to: {body} for a new group, or
+    // {group, ids} to rename a group.
+    let groupTarget = null;
     const colourHexEl = document.getElementById("colour-hex");
     const colourNativeEl = document.getElementById("colour-native");
     const RIGHT_CLICK_SLOP = 4; // pixels the pointer may move and still count as a click
@@ -3947,13 +4191,134 @@
     let colourTarget = null; // what the popover's colour goes to: a function of "#rrggbb"
 
     function menuOpen() {
-      return contextMenuEl.style.display === "block" || colourPopoverEl.style.display === "block";
+      return [contextMenuEl, colourPopoverEl, groupPopoverEl].some((element) => element.style.display === "block");
     }
     function closeMenus() {
       contextMenuEl.style.display = "none";
       colourPopoverEl.style.display = "none";
+      groupPopoverEl.style.display = "none";
       colourTarget = null;
+      groupTarget = null;
     }
+
+    /// The body groups in the mesh header, in the order their first body comes.
+    /// The groups that hold a body: what a per-group export writes.
+    function bodyGroups() {
+      const bodies = (mesh && mesh.geometry.userData.bodies) || [];
+      return [...new Set(bodies.map((body) => body.group).filter(Boolean))];
+    }
+
+    /// Every group, sorted: the saved ones (which may be empty), the ones a body
+    /// names, and every group above one, since "Arm/Upper" is inside "Arm".
+    function allGroups() {
+      const paths = new Set();
+      for (const group of [...documentGroups, ...bodyGroups()]) {
+        const parts = group.split("/");
+        parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join("/")));
+      }
+      return [...paths].sort();
+    }
+
+    /// [{id, group}] for every body, which the group gestures need.
+    function bodyGroupList() {
+      const bodies = (mesh && mesh.geometry.userData.bodies) || [];
+      return bodies.map((body) => ({ id: body.id, group: body.group || null }));
+    }
+
+    /// The selected body, or null when none is or it is a reference body.
+    function selectedPartBody() {
+      const bodies = (mesh && mesh.geometry.userData.bodies) || [];
+      return bodies.find((body) => body.id === selectedBodyId && !body.reference) || null;
+    }
+
+    /// The group above `path`, or "" at the top.
+    function parentGroup(path) {
+      return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    }
+
+    function groupLeaf(path) {
+      return path.slice(path.lastIndexOf("/") + 1);
+    }
+
+    /// A group is a body setting, so moving a body is one set_body edit:
+    /// undoable, logged, and what an agent sees too. null takes it out.
+    function setBodyGroup(body, group) {
+      return sendCommand({ type: "set_body", id: body.id, group: group || null });
+    }
+
+    /// The groups to move `body` to, a new one, or out of its group.
+    function openGroupMenu(x, y, body) {
+      openMenu(x, y, body.name + " group", [
+        ...allGroups().filter((group) => group !== body.group).map((group) => ({ label: "Move to " + group, action: () => setBodyGroup(body, group) })),
+        { label: "New group…", action: () => openGroupPopover(x, y, body) },
+        body.group ? { label: "Remove from " + body.group, action: () => setBodyGroup(body, null) } : null,
+      ]);
+    }
+
+    function openGroupPopover(x, y, body) {
+      openNewGroup(x, y, body.group || "", body);
+    }
+
+    /// The new-group dialog: a name, the group it goes inside (`parent`, "" for
+    /// the top), and, when `body` is given, a box that moves it into the group.
+    function openNewGroup(x, y, parent, body) {
+      showGroupPopover(x, y, { newGroup: true }, "New group", "", { parent, body });
+    }
+
+    /// The group row's menu.
+    function openGroupRowMenu(x, y, path) {
+      openMenu(x, y, path, [
+        { label: "Rename group…", action: () => showGroupPopover(x, y, { rename: path }, "Rename " + path, groupLeaf(path)) },
+        { label: "New group inside…", action: () => openNewGroup(x, y, path, selectedPartBody()) },
+        { label: "Delete group", action: () => sendCommand({ type: "delete_group", path, bodies: bodyGroupList(), groups: documentGroups }) },
+      ]);
+    }
+
+    /// `options.parent` shows the "Inside" list with that group chosen, and
+    /// `options.body` shows the box that moves that body into the new group.
+    function showGroupPopover(x, y, target, title, value, options = {}) {
+      closeMenus();
+      groupTarget = { ...target, moveBody: options.body || null };
+      groupPopoverEl.querySelector(".popover-title").textContent = title;
+      groupNameEl.value = value;
+      const parentRow = groupPopoverEl.querySelector(".group-parent-row");
+      parentRow.style.display = options.parent === undefined ? "none" : "";
+      if (options.parent !== undefined) {
+        groupParentEl.innerHTML = "";
+        for (const group of ["", ...allGroups()]) {
+          const option = document.createElement("option");
+          option.value = group;
+          option.textContent = group || "Top level";
+          groupParentEl.appendChild(option);
+        }
+        groupParentEl.value = options.parent;
+      }
+      const moveRow = groupPopoverEl.querySelector(".group-move-row");
+      moveRow.style.display = options.body ? "" : "none";
+      if (options.body) {
+        groupMoveEl.checked = true;
+        moveRow.querySelector("span").textContent = "Move " + options.body.name + " into new group";
+      }
+      placeAt(groupPopoverEl, x, y);
+      groupNameEl.focus();
+      groupNameEl.select();
+    }
+    groupPopoverEl.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = groupNameEl.value.trim();
+      const target = groupTarget;
+      if (!name || !target) return;
+      closeMenus();
+      if (target.newGroup) {
+        const parent = groupParentEl.value;
+        const ids = target.moveBody && groupMoveEl.checked ? [target.moveBody.id] : [];
+        sendCommand({ type: "new_group", path: parent ? parent + "/" + name : name, ids, groups: documentGroups });
+      } else if (target.rename) {
+        const parent = parentGroup(target.rename);
+        const to = parent ? parent + "/" + name : name;
+        if (to !== target.rename) sendCommand({ type: "rename_group", from: target.rename, to, bodies: bodyGroupList(), groups: documentGroups });
+      } else if (target.group === null) sendCommand({ type: "move_to_group", ids: target.ids, group: name });
+    });
 
     /// Shows `element` at (x, y), kept inside the window.
     function placeAt(element, x, y) {
@@ -4115,7 +4480,7 @@
     // A press anywhere else closes them; one inside does not.
     window.addEventListener("pointerdown", (event) => {
       if (!menuOpen()) return;
-      if (contextMenuEl.contains(event.target) || colourPopoverEl.contains(event.target)) return;
+      if ([contextMenuEl, colourPopoverEl, groupPopoverEl].some((element) => element.contains(event.target))) return;
       closeMenus();
     }, true);
 
@@ -4156,6 +4521,7 @@
         },
         { label: hidden ? "Show" : "Hide", action: () => sendCommand({ type: "set_visibility", id: body.id, visible: hidden }) },
         { label: ghost ? "Draw solid" : "Draw as ghost", action: () => sendCommand({ type: "set_visibility", id: body.id, ghost: !ghost }) },
+        body.reference ? null : { label: body.group ? "Group: " + body.group + "…" : "Group…", action: () => openGroupMenu(x, y, body) },
       ]);
     }
 

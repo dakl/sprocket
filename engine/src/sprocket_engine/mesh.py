@@ -404,6 +404,7 @@ class BodyEntry(TypedDict):
     faces: int
     edges: int
     material: NotRequired[str]
+    group: NotRequired[str]
     ghost: NotRequired[bool]
 
 
@@ -535,6 +536,8 @@ def _body_entry(body: Body, faces: int, edges: int) -> BodyEntry:
     # finishes writes the same bytes as before.
     if body.material:
         entry["material"] = body.material
+    if body.group:
+        entry["group"] = body.group
     # Only when it differs from the default, a ghost for a reference
     # body and solid for a part, so older documents write the same bytes.
     if body.ghost != body.reference:
