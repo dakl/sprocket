@@ -1,11 +1,14 @@
 import Foundation
 
-/// The settings in the Settings window, kept in UserDefaults. Every viewer
-/// reads them when its page loads and is sent them again when one changes.
+/// The settings in the Settings window, kept in UserDefaults.
+///
+/// Every viewer reads them when its page loads and is sent them again when one changes.
 enum AppSettings {
     static let zoomSensitivityKey = "zoomSensitivity"
-    /// The same range as viewer/wheel-zoom.js. The viewer clamps as well, so a
-    /// value written by hand with `defaults write` cannot break zooming.
+    /// The same range as viewer/wheel-zoom.js.
+    ///
+    /// The viewer clamps as well, so a value written by hand with `defaults write` cannot break
+    /// zooming.
     static let zoomSensitivityRange: ClosedRange<Double> = 0.25...4
     static let defaultZoomSensitivity = 1.0
 

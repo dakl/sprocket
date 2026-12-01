@@ -1,25 +1,25 @@
 """The thread op: an ISO metric thread on a cylindrical face, cosmetic or modeled."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from typing import Literal, TypedDict, cast
 
-from build123d import Align, Cone, Cylinder, Face, GeomType, Part, Plane, Pos, Shape, Vector
+from build123d import Align, Compound, Cone, Cylinder, Face, GeomType, Part, Plane, Pos, Vector
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepTools import BRepTools
 
+from sprocket_engine.b3d import cut, fuse, intersect
+from sprocket_engine.context import Context
+from sprocket_engine.model import JSONObject, ThreadFeature
+from sprocket_engine.ops.registry import register
 from sprocket_engine.selectors import (
     SELECTOR_DESCRIPTION,
     SelectorError,
     resolve_selector,
 )
 
-from .registry import register
-
-if TYPE_CHECKING:
-    from sprocket_engine.replay import Context
-
 # ISO 261 coarse pitches, mm: the first and second choice sizes of ISO 262.
-ISO_COARSE = {
+ISO_COARSE: dict[str, float] = {
     "M1.6": 0.35,
     "M1.8": 0.35,
     "M2": 0.4,
@@ -56,7 +56,7 @@ Ends = Literal["square", "fade", "chamfer"]
 BOTTOM = (Align.CENTER, Align.CENTER, Align.MIN)
 
 # The fields a thread op and a tapped hole share.
-THREAD_PROPERTIES = {
+THREAD_PROPERTIES: JSONObject = {
     "designation": {"enum": list(ISO_COARSE), "description": "ISO metric size"},
     "pitch": {
         "type": "number",
@@ -96,7 +96,7 @@ THREAD_PROPERTIES = {
     },
 }
 
-SCHEMA = {
+SCHEMA: JSONObject = {
     "type": "object",
     "description": (
         "Threads a cylindrical face: a hole gets an internal thread, a shaft an "
@@ -166,7 +166,7 @@ class ThreadSpec:
         return float(self.designation[1:])
 
     @classmethod
-    def parse(cls, label: str, spec: dict[str, object]) -> "ThreadSpec":
+    def parse(cls, label: str, spec: Mapping[str, object]) -> "ThreadSpec":
         """Read the thread fields of a thread op or a hole's `thread`."""
         designation = cast("str", spec["designation"])
         length = spec.get("length")
@@ -270,13 +270,13 @@ def face_thread(face: Face, spec: ThreadSpec, entry: Vector | None = None) -> Th
     }
 
 
-def thread_geometry(feature: dict[str, object], ctx: "Context") -> ThreadJson:
+def thread_geometry(feature: ThreadFeature, ctx: Context) -> ThreadJson:
     """The thread op's geometry, read from its base.
 
     Read each time, so a cached replay that skips `apply` still gives the viewer
     the same answer.
     """
-    label = cast("str", feature["id"])
+    label = feature["id"]
     base = ctx.results[feature["base"]]
     faces = resolve_selector(base, feature["face"], ctx)
     if len(faces) != 1 or not isinstance(faces[0], Face):
@@ -291,7 +291,7 @@ def chamfer_height(pitch: float) -> float:
     return 0.1 + (INTERNAL_MINOR / 2 - CORE_PROUD) * pitch
 
 
-def open_ends(base: Shape, geometry: ThreadJson) -> tuple[bool, bool]:
+def open_ends(base: Compound, geometry: ThreadJson) -> tuple[bool, bool]:
     """Whether the thread's start and its far end open to the air.
 
     That is a shaft's free end or a hole's mouth, where a chamfer leads the
@@ -320,7 +320,7 @@ def _bolt(  # noqa: PLR0913
     ends: Ends,
     *,
     chamfer: tuple[bool, bool] = (True, True),
-) -> Shape:
+) -> Compound:
     """A threaded rod along +Z from z = 0: bd_warehouse's ISO thread on a core.
 
     bd_warehouse builds the thread as one solid per turn, rooted at the ISO
@@ -353,7 +353,7 @@ def _bolt(  # noqa: PLR0913
             end_finishes=("fade", "fade"),
             interference=0.1 * pitch,
         )
-        return Cylinder(core_radius, length, align=BOTTOM).fuse(thread)
+        return fuse(Cylinder(core_radius, length, align=BOTTOM), Part([thread]))
     thread = IsoThread(
         major,
         pitch,
@@ -365,9 +365,9 @@ def _bolt(  # noqa: PLR0913
     )
     # Raw ends reach about a pitch past the thread's own length.
     core = Pos(0, 0, -pitch) * Cylinder(core_radius, length + 4 * pitch, align=BOTTOM)
-    long = Pos(0, 0, -pitch) * core.fuse(thread)
+    long = Pos(0, 0, -pitch) * fuse(core, Part([thread]))
     outer = major / 2 + 0.1
-    keep = Cylinder(outer, length, align=BOTTOM)
+    keep: Compound = Cylinder(outer, length, align=BOTTOM)
     at_start, at_end = chamfer if ends == "chamfer" else (False, False)
     if at_start or at_end:
         height = chamfer_height(pitch)
@@ -375,17 +375,17 @@ def _bolt(  # noqa: PLR0913
         plain = length - height * (at_start + at_end)
         keep = Pos(0, 0, height if at_start else 0) * Cylinder(outer, plain, align=BOTTOM)
         if at_start:
-            keep = keep.fuse(cone)
+            keep = fuse(keep, cone)
         if at_end:
-            keep = keep.fuse(Plane(origin=(0, 0, length), z_dir=(0, 0, -1)) * cone)
-    trimmed = long.intersect(keep)
-    pieces = trimmed if isinstance(trimmed, list) else [trimmed]
-    if len(pieces) != 1 or pieces[0] is None:
+            keep = fuse(keep, Plane(origin=(0, 0, length), z_dir=(0, 0, -1)) * cone)
+    pieces = intersect(long, keep) or []
+    solids = [solid for piece in pieces for solid in piece.solids()]
+    if len(pieces) != 1 or len(solids) != 1:
         raise ValueError(f"the thread did not trim to one solid ({len(pieces)} pieces)")
-    return pieces[0]
+    return Part(solids)
 
 
-def _tap(length: float, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
+def _tap(length: float, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Compound:
     """The space an internal thread leaves, in the thread's own frame.
 
     That is a bolt of the same size, plus for `chamfer` a 90 degree lead-in at
@@ -405,18 +405,18 @@ def _tap(length: float, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
     leads = [
         cone for cone, wanted in zip((lead_in, far_end * lead_in), chamfer, strict=True) if wanted
     ]
-    return tap.fuse(*leads) if leads else tap
+    return fuse(tap, *leads) if leads else tap
 
 
-def modeled(base: Shape, geometries: list[ThreadJson], spec: ThreadSpec) -> Shape:
+def modeled(base: Compound, geometries: list[ThreadJson], spec: ThreadSpec) -> Compound:
     """`base` with the threads `face_thread` found cut into it, in one boolean.
 
     A hole loses a tap's shape, a shaft everything around a bolt's shape. Building
     a cutter is most of the cost, so threads that match share one: a pattern of
     tapped holes builds a single tap.
     """
-    cutters: dict[tuple[bool, float, float, tuple[bool, bool]], Shape] = {}
-    placed = []
+    cutters: dict[tuple[bool, float, float, tuple[bool, bool]], Compound] = {}
+    placed: list[Compound] = []
     for geometry in geometries:
         # A chamfer leads a mating part in, so it goes only where one enters.
         chamfer = open_ends(base, geometry) if spec.ends == "chamfer" else (False, False)
@@ -425,10 +425,10 @@ def modeled(base: Shape, geometries: list[ThreadJson], spec: ThreadSpec) -> Shap
             cutters[key] = _cutter(geometry, spec, chamfer)
         place = Plane(origin=Vector(*geometry["start"]), z_dir=Vector(*geometry["direction"]))
         placed.append(place * cutters[key])
-    return base.cut(*placed)
+    return cut(base, *placed)
 
 
-def _cutter(geometry: ThreadJson, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Shape:
+def _cutter(geometry: ThreadJson, spec: ThreadSpec, chamfer: tuple[bool, bool]) -> Compound:
     """What one thread cuts away, in its own frame: a tap, or a die for a shaft."""
     length = geometry["length"]
     if geometry["internal"]:
@@ -449,10 +449,10 @@ def _cutter(geometry: ThreadJson, spec: ThreadSpec, chamfer: tuple[bool, bool]) 
         spec.ends or "fade",
         chamfer=chamfer,
     )
-    return Cylinder(geometry["radius"] + 1, length, align=BOTTOM).cut(bolt)
+    return cut(Cylinder(geometry["radius"] + 1, length, align=BOTTOM), bolt)
 
 
-def checked(result: Shape, base: Shape, label: str) -> Part:
+def checked(result: Compound, base: Compound, label: str) -> Part:
     """`result` as a Part, or an error when the thread split or broke the solid."""
     if not result.is_valid or len(result.solids()) != len(base.solids()):
         raise ValueError(
@@ -462,11 +462,11 @@ def checked(result: Shape, base: Shape, label: str) -> Part:
 
 
 @register("thread", SCHEMA)
-def apply(feature: dict[str, object], ctx: "Context") -> Shape:
+def apply(feature: ThreadFeature, ctx: Context) -> Compound:
     """Thread the face: record it when cosmetic, cut it when modeled."""
     base = ctx.results[feature["base"]]
     geometry = thread_geometry(feature, ctx)
-    spec = ThreadSpec.parse(cast("str", feature["id"]), feature)
+    spec = ThreadSpec.parse(feature["id"], feature)
     if not spec.modeled:
         return base
     return checked(modeled(base, [geometry], spec), base, f"thread {spec.label}")

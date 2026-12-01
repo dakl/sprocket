@@ -46,15 +46,23 @@ from golden_support import (
 CAPTURED = (EXPECTED_STEP, EXPECTED_STL, CAPTURE_STAMP)
 
 
+class Arguments(argparse.Namespace):
+    """The command line, typed."""
+
+    case: str = ""
+    approved: bool = False
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Capture one golden case's expected files; returns the exit code."""
     parser = argparse.ArgumentParser(prog="golden-update", description=__doc__)
-    parser.add_argument("case", help=f"one of: {', '.join(CASES)}")
-    parser.add_argument(
+    _ = parser.add_argument("case", help=f"one of: {', '.join(CASES)}")
+    _ = parser.add_argument(
         "--approved",
         action="store_true",
         help="overwrite a case that already has expected files",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=Arguments())
 
     if args.case not in CASES:
         print(  # noqa: T201
@@ -92,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         # it should have run.
         write_capture_identity(scratch / CAPTURE_STAMP)
         for name in CAPTURED:
-            shutil.move(scratch / name, directory / name)
+            _ = shutil.move(scratch / name, directory / name)
 
     print(f"wrote {', '.join(CAPTURED)} in {directory}")  # noqa: T201
     print(f"engine {engine_identity()}")  # noqa: T201

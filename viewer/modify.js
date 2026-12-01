@@ -1,8 +1,38 @@
+const MODIFY_MM_SUFFIX = /\s*mm$/i;
+
 // The Modify tools' panels: which fields each tool asks for, and the feature
 // its values make. Pure functions with no DOM, so viewer/test/modify.test.js
 // runs them under node. index.html draws the fields and sends the feature.
 ((root) => {
+  /** @param {number} value */
   const POSITIVE = (value) => Number.isFinite(value) && value > 0;
+
+  /**
+   * One field on a tool's panel.
+   * @typedef {{
+   *   name: string, label: string, type: string, value: unknown, options?: string[],
+   *   dynamic?: boolean, signed?: boolean, anyNumber?: boolean, integer?: boolean, min?: number,
+   *   showWhen?: Record<string, unknown[]>, hideWhen?: Record<string, unknown>,
+   *   onlyWithFace?: boolean,
+   * }} ToolField
+   * @typedef {{ title: string, fields: ToolField[] }} Tool
+   * @typedef {Record<string, unknown>} Values What the panel's fields hold, by name.
+   * @typedef {{ value: unknown, label: string }} Option
+   * @typedef {{
+   *   base?: unknown, tool?: unknown, edges?: unknown, faces?: unknown, face?: unknown,
+   *   open?: unknown, axis?: unknown, profile?: unknown, point?: number[], normal?: number[],
+   *   choices?: Record<string, Record<string, unknown>>,
+   * }} Target What a tool builds on and what was picked, already turned into selectors.
+   * @typedef {{
+   *   box?: number[], face?: number[], diameter?: number, at?: number[],
+   *   options?: Record<string, Option[]>,
+   * }} Scale What starting values are sized from.
+   * @typedef {{
+   *   values: Values, target: Target, number: (name: string) => number,
+   *   choice: (name: string) => unknown, into: unknown, mode: { mode?: string },
+   * }} Panel
+   * @typedef {NewFeature | { error: string }} Built
+   */
 
   // `showWhen` names another field's value that must hold for this one to show.
   // A `dynamic` select has its choices made when the tool opens, from what the
@@ -216,14 +246,17 @@
   /** @typedef {ThreadFit & {type: string, base: unknown, face: unknown, length?: number, offset?: number, from_end?: boolean}} ThreadFeature */
   /** @typedef {{type: string, base: unknown, points: number[][], direction: number[], kind: string, diameter?: number, thread?: ThreadFit, through?: boolean, depth?: number, head_diameter?: number, head_depth?: number, head_angle?: number}} HoleFeature */
   /// {designation, pitch?} for a Size choice: a fine one carries its pitch.
-  /** @param {string} choice @returns {ThreadFit} */
+  /**
+   * @param {unknown} choice
+   * @returns {ThreadFit}
+   */
   function threadChoice(choice) {
     const [designation = "", pitch] = String(choice).split("x");
     return pitch ? { designation, pitch: Number(pitch) } : { designation };
   }
   /// The thread fields a thread op and a tapped hole share: length, offset and the
   /// end it runs from are the thread op's own.
-  /** @type {(prefix: string, showWhen?: Record<string, unknown[]>) => Array<Record<string, unknown>>} */
+  /** @type {(prefix: string, showWhen?: Record<string, unknown[]>) => ToolField[]} */
   const THREAD_FIT_FIELDS = (prefix, showWhen) => [
     {
       name: `${prefix}hand`,
@@ -258,7 +291,12 @@
     },
   ];
   /// The thread fields from the panel's values and Size `choice`, without the defaults.
-  /** @param {Record<string, any>} values @param {string} prefix @param {string} choice @returns {ThreadFit} */
+  /**
+   * @param {Values} values
+   * @param {string} prefix
+   * @param {unknown} choice
+   * @returns {ThreadFit}
+   */
   function threadFit(values, prefix, choice) {
     const fit = threadChoice(choice);
     if (values[`${prefix}hand`] === "left") {
@@ -271,13 +309,13 @@
         fit.clearance = clearance;
       }
       if (values[`${prefix}ends`] !== "auto") {
-        fit.ends = values[`${prefix}ends`];
+        fit.ends = String(values[`${prefix}ends`]);
       }
     }
     return fit;
   }
   // A tapped hole: Size replaces Diameter, which becomes the tap drill.
-  /** @type {Array<Record<string, unknown>>} */ (TOOLS.hole.fields).push(
+  /** @type {ToolField[]} */ (TOOLS.hole.fields).push(
     { name: "tapped", label: "Tapped", type: "checkbox", value: false },
     {
       name: "tap_size",
@@ -424,7 +462,23 @@
     },
   });
 
+  /** Every tool by kind, as one table. */
+  const TOOL_TABLE = /** @type {Record<string, Tool>} */ (TOOLS);
+
+  /**
+   * @param {string} kind
+   * @returns {Tool}
+   */
+  function toolOf(kind) {
+    const tool = Object.hasOwn(TOOL_TABLE, kind) ? TOOL_TABLE[kind] : undefined;
+    if (!tool) {
+      throw new Error(`unknown tool ${kind}`);
+    }
+    return tool;
+  }
+
   // The sizes the engine reads for each primitive shape.
+  /** @type {Record<string, string[]>} */
   const PRIMITIVE_SIZES = {
     box: ["width", "depth", "height"],
     cylinder: ["radius", "height"],
@@ -436,15 +490,17 @@
   /// The smallest ISO size a cylinder of `diameter` mm can take: a hole fits
   /// sizes from its diameter up to 1.25 pitch over, a shaft up to half a pitch
   /// over, so the first nominal at or above the diameter suits both. M3 when unknown.
+  /** @param {number} diameter */
   function threadSize(diameter) {
     if (!POSITIVE(diameter)) {
       return "M3";
     }
-    const found = ISO_SIZES.find(([, nominal]) => nominal >= diameter - 1e-3);
-    return found ? found[0] : ISO_SIZES.at(-1)[0];
+    const found = ISO_SIZES.find(([, nominal]) => nominal >= diameter - 1e-3) ?? ISO_SIZES.at(-1);
+    return found ? found[0] : "M3";
   }
 
   /// `base` and `mode` for a feature whose "Into" is a body, nothing for a new body.
+  /** @param {Values} values */
   function intoFields(values) {
     if (values.into === "new") {
       return {};
@@ -456,39 +512,43 @@
   const CONSTRUCT_KINDS = ["plane", "axis", "point"];
 
   /// Whether `field` is on the panel for `values`.
+  /**
+   * @param {ToolField} field
+   * @param {Values} values
+   */
   function visible(field, values) {
-    if (field.showWhen) {
-      for (const [name, allowed] of Object.entries(field.showWhen)) {
-        if (!allowed.includes(values[name])) {
-          return false;
-        }
-      }
-    }
-    if (field.hideWhen) {
-      for (const [name, hidden] of Object.entries(field.hideWhen)) {
-        if (values[name] === hidden) {
-          return false;
-        }
-      }
-    }
-    return true;
+    const shown = Object.entries(field.showWhen || {}).every(([name, allowed]) =>
+      allowed.includes(values[name]),
+    );
+    const hidden = Object.entries(field.hideWhen || {}).some(
+      ([name, value]) => values[name] === value,
+    );
+    return shown && !hidden;
   }
 
   /// "2", "2.5" or "2.5 mm" as a number, NaN for anything else.
+  /** @param {unknown} text */
   function parseNumber(text) {
-    const cleaned = String(text)
-      .trim()
-      .replace(/\s*mm$/i, "");
+    const cleaned = String(text).trim().replace(MODIFY_MM_SUFFIX, "");
     return cleaned === "" ? Number.NaN : Number(cleaned);
   }
 
   /// A size rounded to a figure a person would type: a tenth below 2 mm, half
   /// a millimetre below 20, a millimetre above. `fallback` when it is not a size.
+  /**
+   * @param {number} value
+   * @param {unknown} fallback
+   */
   function nice(value, fallback) {
     if (!POSITIVE(value)) {
       return fallback;
     }
-    const step = value < 2 ? 0.1 : value < 20 ? 0.5 : 1;
+    let step = 1;
+    if (value < 2) {
+      step = 0.1;
+    } else if (value < 20) {
+      step = 0.5;
+    }
     return Math.max(step, Math.round(Math.round(value / step) * step * 100) / 100);
   }
 
@@ -498,131 +558,180 @@
   /// Fillet and chamfer: 5% of the smallest box side. Shell: 8%. Hole: 15% of
   /// the face's smaller side, with its depth and head sized from the diameter
   /// in the proportions of the fixed 4 / 5 / 8 / 3.
+  /**
+   * @param {string} kind
+   * @param {Scale} [scale]
+   * @returns {Values}
+   */
   function defaults(kind, scale) {
-    const values = Object.fromEntries(TOOLS[kind].fields.map((field) => [field.name, field.value]));
+    const { fields } = toolOf(kind);
+    /** @type {Values} */
+    const values = Object.fromEntries(fields.map((field) => [field.name, field.value]));
     // A dynamic choice starts on the first one offered, unless it names its own default.
-    for (const field of TOOLS[kind].fields) {
-      const offered = scale?.options?.[field.name];
+    for (const field of fields) {
+      const [first] = scale?.options?.[field.name] ?? [];
       if (
         field.dynamic &&
-        offered?.length &&
-        !offered.some((item) => item.value === values[field.name])
+        first &&
+        !scale?.options?.[field.name]?.some((item) => item.value === values[field.name])
       ) {
-        values[field.name] = offered[0].value;
+        values[field.name] = first.value;
       }
     }
-    if (kind === "thread" && scale && scale.diameter) {
-      values.designation = threadSize(scale.diameter);
+    const size = Object.hasOwn(SIZED, kind) ? SIZED[kind] : undefined;
+    if (scale && size) {
+      size(values, scale);
     }
-    if (kind === "point" && scale && scale.at) {
-      Object.assign(values, { x: scale.at[0], y: scale.at[1], z: scale.at[2] });
-    }
-    if (kind === "plane" && scale && scale.box) {
-      values.offset = nice(Math.max(...scale.box) * 0.25, values.offset);
-    }
-    const smallest = scale?.box ? Math.min(...scale.box.filter(POSITIVE)) : Number.NaN;
-    if (kind === "fillet") {
-      values.radius = nice(smallest * 0.05, values.radius);
-    }
-    if (kind === "chamfer") {
-      values.length = nice(smallest * 0.05, values.length);
-    }
-    if (kind === "shell") {
-      values.thickness = nice(smallest * 0.08, values.thickness);
-    }
-    if (kind === "hole" && scale && scale.face) {
-      const diameter = nice(Math.min(...scale.face) * 0.15, values.diameter);
+    return values;
+  }
+
+  /** @param {Scale} scale */
+  const smallestSide = (scale) =>
+    scale.box ? Math.min(...scale.box.filter(POSITIVE)) : Number.NaN;
+
+  /// For each tool that sizes itself to the part, how it changes `values`.
+  /** @type {Record<string, (values: Values, scale: Scale) => void>} */
+  const SIZED = {
+    thread: (values, scale) => {
+      if (scale.diameter) {
+        values.designation = threadSize(scale.diameter);
+      }
+    },
+    point: (values, scale) => {
+      if (scale.at) {
+        Object.assign(values, { x: scale.at[0], y: scale.at[1], z: scale.at[2] });
+      }
+    },
+    plane: (values, scale) => {
+      if (scale.box) {
+        values.offset = nice(Math.max(...scale.box) * 0.25, values.offset);
+      }
+    },
+    fillet: (values, scale) => {
+      values.radius = nice(smallestSide(scale) * 0.05, values.radius);
+    },
+    chamfer: (values, scale) => {
+      values.length = nice(smallestSide(scale) * 0.05, values.length);
+    },
+    shell: (values, scale) => {
+      values.thickness = nice(smallestSide(scale) * 0.08, values.thickness);
+    },
+    hole: (values, scale) => {
+      if (!scale.face) {
+        return;
+      }
+      const diameter = Number(nice(Math.min(...scale.face) * 0.15, values.diameter));
       values.diameter = diameter;
       values.depth = nice(diameter * 1.25, values.depth);
       values.head_diameter = nice(diameter * 2, values.head_diameter);
       values.head_depth = nice(diameter * 0.75, values.head_depth);
       values.tap_size = threadSize(diameter);
-    }
-    return values;
-  }
+    },
+  };
 
   /// The feature (without an id) for `kind` from the panel's `values`, or
   /// {error}. `target` is {base, edges?, open?, point?, normal?}: the feature
   /// it builds on and what was picked, already turned into selectors.
+  /**
+   * @param {string} kind
+   * @param {Values} values
+   * @param {Target} target
+   * @returns {Built}
+   */
   function featureFor(kind, values, target) {
-    for (const field of TOOLS[kind].fields) {
-      if (field.type !== "number" || !visible(field, values)) {
-        continue;
-      }
-      const value = parseNumber(values[field.name]);
-      if (field.integer && !(Number.isInteger(value) && value >= field.min)) {
-        return { error: `${field.label} must be a whole number, at least ${field.min}` };
-      }
-      if (field.integer) {
-        continue;
-      }
-      if (field.anyNumber && !Number.isFinite(value)) {
-        return { error: `${field.label} must be a number` };
-      }
-      if (field.anyNumber) {
-        continue;
-      }
-      if (field.signed && !(Number.isFinite(value) && value !== 0)) {
-        return { error: `${field.label} must be a number, not 0` };
-      }
-      if (field.signed) {
-        continue;
-      }
-      if (!POSITIVE(value)) {
-        return { error: `${field.label} must be a number above 0` };
+    for (const field of toolOf(kind).fields) {
+      const error = field.type === "number" && visible(field, values) && numberError(field, values);
+      if (error) {
+        return { error };
       }
     }
-    const number = (name) => parseNumber(values[name]);
-    const choice = (name) => {
-      const found = target.choices?.[name]?.[values[name]];
-      return found === undefined ? null : found;
+    const build = Object.hasOwn(BUILDERS, kind) ? BUILDERS[kind] : undefined;
+    if (!build) {
+      return { error: `unknown tool ${kind}` };
+    }
+    // Mirror and the patterns act on the picked body's solid. "Into" is the body the copies join or are cut from.
+    /** @type {Panel} */
+    const panel = {
+      values,
+      target,
+      number: (name) => parseNumber(values[name]),
+      choice: (name) => {
+        const found = target.choices?.[name]?.[String(values[name])];
+        return found === undefined ? null : found;
+      },
+      into: values.into === "same" ? target.tool : values.into,
+      mode: values.into !== "same" && values.mode === "cut" ? { mode: "cut" } : {},
     };
-    if (kind === "primitive") {
-      const feature = { type: "primitive", shape: values.shape };
-      const plane = choice("plane");
-      if (plane !== null && plane !== "XY") {
-        feature.plane = plane;
-      }
-      if (number("x") !== 0 || number("y") !== 0) {
-        feature.at = [number("x"), number("y")];
-      }
-      for (const name of PRIMITIVE_SIZES[values.shape]) {
-        feature[name] = number(name);
-      }
-      if (values.shape === "cone") {
-        if (!(feature.top_radius >= 0)) {
-          return { error: "Top radius must be 0 or more" };
-        }
-        if (feature.top_radius === 0) {
-          delete feature.top_radius;
-        }
-      }
-      if (values.shape === "torus" && feature.minor_radius >= feature.major_radius) {
-        return { error: "Tube radius must be smaller than the ring radius" };
-      }
-      return { ...feature, ...intoFields(values) };
+    return build(panel);
+  }
+
+  /// What is wrong with a number field's text, or null when it will do.
+  /**
+   * @param {ToolField} field
+   * @param {Values} values
+   */
+  function numberError(field, values) {
+    const [ok, message] = numberRule(field, parseNumber(values[field.name]));
+    return ok ? null : message;
+  }
+
+  /// [whether `value` suits `field`, the message when it does not].
+  /**
+   * @param {ToolField} field
+   * @param {number} value
+   * @returns {[boolean, string]}
+   */
+  function numberRule(field, value) {
+    if (field.integer) {
+      return [
+        Number.isInteger(value) && value >= (field.min ?? 0),
+        `${field.label} must be a whole number, at least ${field.min}`,
+      ];
     }
-    if (kind === "move") {
-      const feature = { type: "move", [values.copy ? "tool" : "base"]: target.tool };
-      const shift = ["dx", "dy", "dz"].map(number);
-      if (shift.some((value) => value !== 0)) {
-        feature.translate = shift;
-      }
-      if (number("angle") !== 0) {
-        feature.rotate = { axis: choice("axis") ?? values.axis, angle: number("angle") };
-      }
-      if (!(feature.translate || feature.rotate)) {
-        return { error: "Give a distance or an angle to move it by" };
-      }
-      return feature;
+    if (field.anyNumber) {
+      return [Number.isFinite(value), `${field.label} must be a number`];
     }
-    if (kind === "fillet") {
-      return { type: "fillet", base: target.base, edges: target.edges, radius: number("radius") };
+    if (field.signed) {
+      return [Number.isFinite(value) && value !== 0, `${field.label} must be a number, not 0`];
     }
-    if (kind === "chamfer") {
-      return { type: "chamfer", base: target.base, edges: target.edges, length: number("length") };
-    }
-    if (kind === "revolve") {
+    return [POSITIVE(value), `${field.label} must be a number above 0`];
+  }
+
+  /** @param {number} value */
+  const rounded = (value) => Math.round(value * 1e4) / 1e4;
+
+  /// A choice the panel needs, or {error} with `message` when it has none.
+  /**
+   * @param {Panel} panel
+   * @param {string} name
+   * @param {string} message
+   * @param {(picked: unknown) => Built} build
+   * @returns {Built}
+   */
+  function required(panel, name, message, build) {
+    const picked = panel.choice(name);
+    return picked === null ? { error: message } : build(picked);
+  }
+
+  /// For each tool, its feature from the panel: {values, target, number(name),
+  /// choice(name), into, mode}. Or {error}.
+  /** @type {Record<string, (panel: Panel) => Built>} */
+  const BUILDERS = {
+    primitive: primitiveFeature,
+    move: moveFeature,
+    fillet: ({ target, number }) => ({
+      type: "fillet",
+      base: target.base,
+      edges: target.edges,
+      radius: number("radius"),
+    }),
+    chamfer: ({ target, number }) => ({
+      type: "chamfer",
+      base: target.base,
+      edges: target.edges,
+      length: number("length"),
+    }),
+    revolve: ({ values, target, number }) => {
       const angle = number("angle");
       if (angle > 360) {
         return { error: "Angle must be 360 or less" };
@@ -633,8 +742,9 @@
         axis: values.axis,
         ...(angle === 360 ? {} : { angle }),
       };
-    }
-    if (kind === "shell") {
+    },
+    shell: ({ values, target, number }) => {
+      /** @type {NewFeature} */
       const feature = { type: "shell", base: target.base, thickness: number("thickness") };
       if (target.open && !values.closed) {
         feature.open = target.open;
@@ -643,120 +753,53 @@
         feature.outward = true;
       }
       return feature;
-    }
-    if (kind === "hole") {
-      /** @type {HoleFeature} */
-      const feature = {
-        type: "hole",
-        base: target.base,
-        points: [target.point.map((value) => Math.round(value * 1e4) / 1e4)],
-        direction: target.normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
-        kind: values.kind,
-      };
-      // A tapped hole's head must clear the thread, not just the tap drill.
-      let bore = number("diameter");
-      if (values.tapped) {
-        feature.thread = threadFit(values, "tap_", values.tap_size);
-        bore = Number(feature.thread.designation.slice(1));
-      } else {
-        feature.diameter = bore;
-      }
-      if (values.through) {
-        feature.through = true;
-      } else {
-        feature.depth = number("depth");
-      }
-      if (values.kind !== "simple") {
-        feature.head_diameter = number("head_diameter");
-        if (feature.head_diameter <= bore) {
-          return {
-            error: values.tapped
-              ? "Head dia must be larger than the thread"
-              : "Head dia must be larger than Diameter",
-          };
-        }
-        if (values.kind === "counterbore") {
-          feature.head_depth = number("head_depth");
-        } else {
-          feature.head_angle = number("head_angle");
-        }
-      }
-      return feature;
-    }
-    const rounded = (value) => Math.round(value * 1e4) / 1e4;
-    if (kind === "plane") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to start from" };
-      }
-      return { type: "plane", plane, offset: number("offset") };
-    }
-    if (kind === "axis") {
-      if (!target.axis) {
-        return { error: "Pick a round face or an edge first" };
-      }
-      return { type: "axis", axis: target.axis };
-    }
-    if (kind === "point") {
-      return {
-        type: "point",
-        at: [rounded(number("x")), rounded(number("y")), rounded(number("z"))],
-      };
-    }
-    if (kind === "combine") {
+    },
+    hole: holeFeature,
+    plane: (panel) =>
+      required(panel, "plane", "Pick the plane to start from", (plane) => ({
+        type: "plane",
+        plane,
+        offset: panel.number("offset"),
+      })),
+    axis: ({ target }) =>
+      target.axis
+        ? { type: "axis", axis: target.axis }
+        : { error: "Pick a round face or an edge first" },
+    point: ({ number }) => ({
+      type: "point",
+      at: [rounded(number("x")), rounded(number("y")), rounded(number("z"))],
+    }),
+    combine: ({ values }) => {
       if (values.target === values.tool) {
         return { error: "Target and tool must be different bodies" };
       }
-      const operation = { join: "union", cut: "subtract", intersect: "intersect" }[values.mode];
+      /** @type {Record<string, string>} */
+      const operations = { join: "union", cut: "subtract", intersect: "intersect" };
+      const operation = operations[String(values.mode)];
       return { type: "boolean", operation, base: values.target, tool: values.tool };
-    }
-    if (kind === "draft") {
-      const angle = number("angle");
+    },
+    draft: (panel) => {
+      const angle = panel.number("angle");
       if (!(Math.abs(angle) < 45)) {
         return { error: "Angle must be between -45 and 45" };
       }
-      const neutral = choice("neutral");
-      if (neutral === null) {
-        return { error: "Pick the neutral plane" };
-      }
-      return { type: "draft", base: target.base, faces: target.faces, neutral, angle };
-    }
-    if (kind === "split") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to split along" };
-      }
-      return {
+      return required(panel, "neutral", "Pick the neutral plane", (neutral) => ({
+        type: "draft",
+        base: panel.target.base,
+        faces: panel.target.faces,
+        neutral,
+        angle,
+      }));
+    },
+    split: (panel) =>
+      required(panel, "plane", "Pick the plane to split along", (plane) => ({
         type: "split",
-        base: target.tool,
+        base: panel.target.tool,
         plane,
-        ...(values.keep === "both" ? {} : { keep: values.keep }),
-      };
-    }
-    if (kind === "thread") {
-      /** @type {Record<string, unknown>} */
-      /** @type {ThreadFeature} */
-      const feature = {
-        type: "thread",
-        base: target.base,
-        face: target.face,
-        ...threadFit(values, "", values.designation),
-      };
-      if (!values.full) {
-        if (!(number("offset") >= 0)) {
-          return { error: "Offset must be 0 or more" };
-        }
-        feature.length = number("length");
-        if (number("offset") > 0) {
-          feature.offset = number("offset");
-        }
-        if (values.from_end) {
-          feature.from_end = true;
-        }
-      }
-      return feature;
-    }
-    if (kind === "sweep") {
+        ...(panel.values.keep === "both" ? {} : { keep: panel.values.keep }),
+      })),
+    thread: threadFeature,
+    sweep: ({ values, target }) => {
       if (!values.path) {
         return { error: "Pick the path sketch" };
       }
@@ -769,65 +812,215 @@
         path: { sketch: values.path },
         ...intoFields(values),
       };
-    }
-    if (kind === "loft") {
-      const sections = [values.first, values.second, values.third].filter(
-        (id) => id && id !== "none",
-      );
-      if (sections.length < 2) {
-        return { error: "Pick at least two sketches" };
-      }
-      if (new Set(sections).size !== sections.length) {
-        return { error: "Each section must be a different sketch" };
-      }
-      return {
-        type: "loft",
-        sections,
-        ...(values.ruled ? { ruled: true } : {}),
-        ...intoFields(values),
-      };
-    }
-    // Mirror and the patterns act on the picked body's solid. "Into" is the body the copies join or are cut from.
-    const into = values.into === "same" ? target.tool : values.into;
-    const mode = values.into !== "same" && values.mode === "cut" ? { mode: "cut" } : {};
-    if (kind === "mirror") {
-      const plane = choice("plane");
-      if (plane === null) {
-        return { error: "Pick the plane to mirror across" };
-      }
-      return { type: "mirror", tool: target.tool, base: into, plane, ...mode };
-    }
-    if (kind === "linear") {
-      const direction = choice("direction");
-      if (direction === null) {
-        return { error: "Pick the direction" };
-      }
-      return {
+    },
+    loft: loftFeature,
+    mirror: (panel) =>
+      required(panel, "plane", "Pick the plane to mirror across", (plane) => ({
+        type: "mirror",
+        tool: panel.target.tool,
+        base: panel.into,
+        plane,
+        ...panel.mode,
+      })),
+    linear: (panel) =>
+      required(panel, "direction", "Pick the direction", (direction) => ({
         type: "pattern",
-        tool: target.tool,
-        base: into,
-        linear: { direction, count: number("count"), spacing: number("spacing") },
-        ...mode,
+        tool: panel.target.tool,
+        base: panel.into,
+        linear: { direction, count: panel.number("count"), spacing: panel.number("spacing") },
+        ...panel.mode,
+      })),
+    circular: circularFeature,
+  };
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function primitiveFeature({ values, number, choice }) {
+    const shape = String(values.shape);
+    /** @type {NewFeature} */
+    const feature = { type: "primitive", shape };
+    const plane = choice("plane");
+    if (plane !== null && plane !== "XY") {
+      feature.plane = plane;
+    }
+    if (number("x") !== 0 || number("y") !== 0) {
+      feature.at = [number("x"), number("y")];
+    }
+    for (const name of PRIMITIVE_SIZES[shape] ?? []) {
+      feature[name] = number(name);
+    }
+    const error = primitiveError(shape, feature);
+    if (error) {
+      return { error };
+    }
+    // A cone that comes to a point leaves out its top radius.
+    const { top_radius: topRadius, ...rest } = feature;
+    const sized = shape === "cone" && topRadius === 0 ? rest : feature;
+    return { ...sized, ...intoFields(values) };
+  }
+
+  /**
+   * @param {string} shape
+   * @param {NewFeature} feature
+   */
+  function primitiveError(shape, feature) {
+    if (shape === "cone" && !(Number(feature.top_radius) >= 0)) {
+      return "Top radius must be 0 or more";
+    }
+    if (shape === "torus" && Number(feature.minor_radius) >= Number(feature.major_radius)) {
+      return "Tube radius must be smaller than the ring radius";
+    }
+    return null;
+  }
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function moveFeature({ values, target, number, choice }) {
+    /** @type {NewFeature} */
+    const feature = { type: "move", [values.copy ? "tool" : "base"]: target.tool };
+    const shift = ["dx", "dy", "dz"].map(number);
+    if (shift.some((value) => value !== 0)) {
+      feature.translate = shift;
+    }
+    if (number("angle") !== 0) {
+      feature.rotate = { axis: choice("axis") ?? values.axis, angle: number("angle") };
+    }
+    if (!(feature.translate || feature.rotate)) {
+      return { error: "Give a distance or an angle to move it by" };
+    }
+    return feature;
+  }
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function holeFeature({ values, target, number }) {
+    const { point, normal } = target;
+    if (!(point && normal)) {
+      return { error: "Pick a face for the hole" };
+    }
+    /** @type {HoleFeature} */
+    const feature = {
+      type: "hole",
+      base: target.base,
+      points: [point.map((value) => Math.round(value * 1e4) / 1e4)],
+      direction: normal.map((value) => (value === 0 ? 0 : -Math.round(value * 1e6) / 1e6)),
+      kind: String(values.kind),
+    };
+    // A tapped hole's head must clear the thread, not just the tap drill.
+    let bore = number("diameter");
+    if (values.tapped) {
+      feature.thread = threadFit(values, "tap_", values.tap_size);
+      bore = Number(feature.thread.designation.slice(1));
+    } else {
+      feature.diameter = bore;
+    }
+    if (values.through) {
+      feature.through = true;
+    } else {
+      feature.depth = number("depth");
+    }
+    return values.kind === "simple" ? feature : withHead(feature, values, number, bore);
+  }
+
+  /// A counterbored or countersunk hole's head, or {error} when it does not clear `bore`.
+  /**
+   * @param {HoleFeature} feature
+   * @param {Values} values
+   * @param {(name: string) => number} number
+   * @param {number} bore
+   * @returns {Built}
+   */
+  function withHead(feature, values, number, bore) {
+    feature.head_diameter = number("head_diameter");
+    if (feature.head_diameter <= bore) {
+      return {
+        error: values.tapped
+          ? "Head dia must be larger than the thread"
+          : "Head dia must be larger than Diameter",
       };
     }
-    if (kind === "circular") {
-      const axis = choice("axis");
-      if (axis === null) {
-        return { error: "Pick the axis" };
-      }
-      const angle = number("angle");
+    if (values.kind === "counterbore") {
+      feature.head_depth = number("head_depth");
+    } else {
+      feature.head_angle = number("head_angle");
+    }
+    return feature;
+  }
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function threadFeature({ values, target, number }) {
+    /** @type {ThreadFeature} */
+    const feature = {
+      type: "thread",
+      base: target.base,
+      face: target.face,
+      ...threadFit(values, "", values.designation),
+    };
+    if (values.full) {
+      return feature;
+    }
+    if (!(number("offset") >= 0)) {
+      return { error: "Offset must be 0 or more" };
+    }
+    feature.length = number("length");
+    if (number("offset") > 0) {
+      feature.offset = number("offset");
+    }
+    if (values.from_end) {
+      feature.from_end = true;
+    }
+    return feature;
+  }
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function loftFeature({ values }) {
+    const sections = [values.first, values.second, values.third].filter(
+      (id) => id && id !== "none",
+    );
+    if (sections.length < 2) {
+      return { error: "Pick at least two sketches" };
+    }
+    if (new Set(sections).size !== sections.length) {
+      return { error: "Each section must be a different sketch" };
+    }
+    return {
+      type: "loft",
+      sections,
+      ...(values.ruled ? { ruled: true } : {}),
+      ...intoFields(values),
+    };
+  }
+
+  /**
+   * @param {Panel} panel
+   * @returns {Built}
+   */
+  function circularFeature(panel) {
+    return required(panel, "axis", "Pick the axis", (axis) => {
+      const angle = panel.number("angle");
       if (!(angle > 0 && angle <= 360)) {
         return { error: "Angle must be above 0 and at most 360" };
       }
       return {
         type: "pattern",
-        tool: target.tool,
-        base: into,
-        circular: { axis, count: number("count"), ...(angle === 360 ? {} : { angle }) },
-        ...mode,
+        tool: panel.target.tool,
+        base: panel.into,
+        circular: { axis, count: panel.number("count"), ...(angle === 360 ? {} : { angle }) },
+        ...panel.mode,
       };
-    }
-    return { error: `unknown tool ${kind}` };
+    });
   }
 
   const api = {
@@ -849,4 +1042,4 @@
   } else {
     root.ViewerModify = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

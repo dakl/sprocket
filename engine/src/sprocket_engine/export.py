@@ -8,35 +8,27 @@ from build123d becomes an error that names the file.
 
 import copy
 import re
+from collections.abc import Sequence
 from pathlib import Path
-from typing import NotRequired, TypedDict, cast
+from typing import cast
 
-from build123d import (
-    Color,
-    Compound,
-    ExportDXF,
-    ExportSVG,
-    Face,
-    Mesher,
-    ShapeList,
+from build123d import Color, Compound, Face, Mesher, Plane, Solid
+
+from sprocket_engine.b3d import (
+    add_to_3mf,
     export_step,
     export_stl,
+    section_faces,
+    to_local_shape,
+    write_3mf_file,
+    write_dxf,
+    write_svg,
 )
+from sprocket_engine.context import Body
 
 
 class ExportError(Exception):
-    pass
-
-
-class Body(TypedDict):
-    """A body as `replay.with_settings` hands it to the exporters."""
-
-    id: str
-    shape: object  # a build123d shape; the exporters only pass it on
-    reference: bool
-    name: NotRequired[str]
-    color: NotRequired[str | None]
-    group: NotRequired[str | None]
+    """A file the engine could not write, with the reason a person can act on."""
 
 
 def _check_writable(path: Path, kind: str) -> None:
@@ -53,25 +45,25 @@ def _check_writable(path: Path, kind: str) -> None:
         raise ExportError(f"cannot write {kind} file {path}: {exc.strerror or exc}") from None
 
 
-def _made(bodies: list[Body] | None) -> list[Body]:
+def _made(bodies: Sequence[Body] | None) -> list[Body]:
     """The bodies that are part of what is made: every one but the references."""
-    return [body for body in bodies or [] if not body["reference"]]
+    return [body for body in bodies or [] if not body.reference]
 
 
-def _labelled(body: dict):
-    """A copy of the body's shape that carries its name and colour.
+def _labelled(body: Body, shape: Solid | None = None) -> Compound | Solid:
+    """A copy of the body's shape, or of `shape`, carrying the body's name and colour.
 
-    A copy of the body's shape carrying its name and colour, which build123d writes into STEP
-    and 3MF. A copy, because the original sits in the cache.
+    `shape` is one solid of the body. build123d writes the name and colour into
+    STEP and 3MF. A copy, because the original sits in the cache.
     """
-    shape = copy.copy(body["shape"])
-    shape.label = body.get("name") or body["id"]
-    if body.get("color"):
-        shape.color = Color(body["color"])
-    return shape
+    labelled = copy.copy(body.shape if shape is None else shape)
+    labelled.label = body.name or body.id
+    if body.color:
+        labelled.color = Color(body.color)
+    return labelled
 
 
-def write_step(shape, path, bodies=None) -> None:
+def write_step(shape: Compound, path: Path | str, bodies: Sequence[Body] | None = None) -> None:
     """Writes `shape` as STEP, with labelled solids when the bodies need them.
 
     With bodies that have names or colours, or more than one body, writes a compound of labelled
@@ -82,12 +74,8 @@ def write_step(shape, path, bodies=None) -> None:
     path = Path(path)
     _check_writable(path, "STEP")
     made = _made(bodies)
-    narrowed = len(made) == 1 and made[0]["shape"] is not shape
-    if (
-        narrowed
-        or len(made) > 1
-        or any(body.get("color") or body.get("name", body["id"]) != body["id"] for body in made)
-    ):
+    narrowed = len(made) == 1 and made[0].shape is not shape
+    if narrowed or len(made) > 1 or any(body.color or body.name != body.id for body in made):
         shape = Compound(children=[_labelled(body) for body in made])
     try:
         written = export_step(shape, path)
@@ -97,7 +85,8 @@ def write_step(shape, path, bodies=None) -> None:
         raise ExportError(f"cannot write STEP file {path}: the STEP writer refused it")
 
 
-def write_stl(shape, path) -> None:
+def write_stl(shape: Compound, path: Path | str) -> None:
+    """Writes `shape` as one binary STL."""
     path = Path(path)
     _check_writable(path, "STL")
     try:
@@ -131,16 +120,16 @@ def _unique_files(names: list[str], directory: Path, extension: str) -> list[Pat
     return paths
 
 
-def write_stl_dir(bodies: list[Body], directory: str | Path) -> list[Path]:
+def write_stl_dir(bodies: Sequence[Body], directory: Path | str) -> list[Path]:
     """One STL per body, named after the body, in an existing directory."""
     directory = Path(directory)
     if not directory.is_dir():
         raise ExportError(f"cannot write STL files to {directory}: the directory does not exist")
     made = _made(bodies)
-    targets = _unique_files([body.get("name") or body["id"] for body in made], directory, "stl")
+    targets = _unique_files([body.name or body.id for body in made], directory, "stl")
     written: list[Path] = []
     for body, target in zip(made, targets, strict=True):
-        write_stl(body["shape"], target)
+        write_stl(body.shape, target)
         written.append(target)
     return written
 
@@ -163,10 +152,10 @@ def select_bodies(bodies: list[Body], wanted: object) -> list[Body]:
 
     def keys(body: Body) -> set[str]:
         # A group also matches the groups it is inside: "Arm" picks "Arm/Upper".
-        group = body.get("group") or ""
+        group = body.group or ""
         parts = group.split("/") if group else []
         above = {"/".join(parts[: index + 1]) for index in range(len(parts))}
-        return {key for key in (body["id"], body.get("name"), *above) if key}
+        return {key for key in (body.id, body.name, *above) if key}
 
     known = {key for body in bodies or [] for key in keys(body)}
     missing = sorted(chosen - known)
@@ -175,7 +164,7 @@ def select_bodies(bodies: list[Body], wanted: object) -> list[Body]:
     return [body for body in bodies if keys(body) & chosen]
 
 
-def write_3mf_dir(bodies: list[Body], directory: str | Path, split: str = "body") -> list[Path]:
+def write_3mf_dir(bodies: Sequence[Body], directory: Path | str, split: str = "body") -> list[Path]:
     """One 3MF per body, or per group, in an existing directory.
 
     With `split="group"` the bodies of one group share a file named after the
@@ -186,7 +175,7 @@ def write_3mf_dir(bodies: list[Body], directory: str | Path, split: str = "body"
     directory = Path(directory)
     if not directory.is_dir():
         raise ExportError(f"cannot write 3MF files to {directory}: the directory does not exist")
-    if split == "group" and not any(body.get("group") for body in _made(bodies)):
+    if split == "group" and not any(body.group for body in _made(bodies)):
         # Otherwise every body would get a file of its own, which reads as if
         # the grouping had worked.
         raise ExportError("no body is in a group: export a 3MF per body instead")
@@ -194,11 +183,10 @@ def write_3mf_dir(bodies: list[Body], directory: str | Path, split: str = "body"
     # like a group still gets a file of its own.
     files: dict[tuple[str, str], list[Body]] = {}
     for body in _made(bodies):
-        group = body.get("group") if split == "group" else None
-        files.setdefault(("group", group) if group else ("body", body["id"]), []).append(body)
+        group = body.group if split == "group" else None
+        files.setdefault(("group", group) if group else ("body", body.id), []).append(body)
     names = [
-        key[1] if key[0] == "group" else members[0].get("name") or key[1]
-        for key, members in files.items()
+        key[1] if key[0] == "group" else members[0].name or key[1] for key, members in files.items()
     ]
     written: list[Path] = []
     for members, target in zip(files.values(), _unique_files(names, directory, "3mf"), strict=True):
@@ -207,7 +195,7 @@ def write_3mf_dir(bodies: list[Body], directory: str | Path, split: str = "body"
     return written
 
 
-def write_3mf(bodies, path) -> None:
+def write_3mf(bodies: Sequence[Body], path: Path | str) -> None:
     """One 3MF with an object per body, carrying names and colours."""
     path = Path(path)
     _check_writable(path, "3MF")
@@ -216,20 +204,20 @@ def write_3mf(bodies, path) -> None:
         # One mesh per solid. A body of several solids meshed as one compound
         # fails lib3mf's validity check (the Orange Pi heatsink, whose ears
         # touch the plate only along an edge, did).
-        for solid in body["shape"].solids():
+        for solid in body.shape.solids():
             try:
-                mesher.add_shape(_labelled({**body, "shape": solid}))
+                add_to_3mf(mesher, _labelled(body, solid))
             except Exception as exc:
                 raise ExportError(
-                    f"cannot write 3MF file {path}: body {body.get('name') or body['id']}: {exc}"
+                    f"cannot write 3MF file {path}: body {body.name or body.id}: {exc}"
                 ) from exc
     try:
-        mesher.write(str(path))
+        write_3mf_file(mesher, path)
     except Exception as exc:
         raise ExportError(f"cannot write 3MF file {path}: {exc}") from exc
 
 
-def section_of(shape, plane):
+def section_of(shape: Compound, plane: Plane) -> Compound | None:
     """The faces where `plane` cuts `shape`, in the plane's own 2D frame.
 
     The faces where `plane` cuts `shape`, moved into the plane's own 2D frame (its x_dir is +X,
@@ -239,16 +227,11 @@ def section_of(shape, plane):
     # A plane's origin can sit far from the part (a face plane's is the world
     # origin projected onto it), so the cutting face reaches past the whole box.
     reach = (box.center() - plane.origin).length + box.diagonal + 1
-    cut = shape.intersect(Face.make_rect(2 * reach, 2 * reach, plane))
-    faces = (
-        []
-        if cut is None
-        else (cut.faces() if isinstance(cut, ShapeList) or hasattr(cut, "faces") else [])
-    )
-    return plane.to_local_coords(Compound(list(faces))) if faces else None
+    faces = section_faces(shape, Face.make_rect(2 * reach, 2 * reach, plane))
+    return to_local_shape(plane, Compound(faces)) if faces else None
 
 
-def write_section(section, path) -> None:
+def write_section(section: Compound, path: Path | str) -> None:
     """A section from `section_of` as DXF or SVG, chosen by the file's extension."""
     path = Path(path)
     kind = path.suffix.lower().lstrip(".")
@@ -256,10 +239,6 @@ def write_section(section, path) -> None:
         raise ExportError(f"cannot write a section to {path}: the file must end in .dxf or .svg")
     _check_writable(path, kind.upper())
     if kind == "dxf":
-        drawing = ExportDXF()
-        drawing.add_shape(section)
+        write_dxf(section, path)
     else:
-        drawing = ExportSVG()
-        drawing.add_layer("section", fill_color=0xC8783C)
-        drawing.add_shape(section, layer="section")
-    drawing.write(str(path))
+        write_svg(section, path, fill_color=0xC8783C)

@@ -1,9 +1,11 @@
 import AppKit
 
-/// The menu bar, built in code because there is no nib. The File items send the
-/// standard NSDocument actions (`saveDocument:`, `revertDocumentToSaved:` and so
-/// on) up the responder chain, so AppKit enables them and routes them to the
-/// document in front.
+/// The menu bar, built in code because there is no nib.
+///
+/// The File items send the standard NSDocument actions (`saveDocument:`, `revertDocumentToSaved:`
+/// and so on) up the responder chain, so AppKit enables them and routes them to the document in
+/// front.
+@MainActor
 enum MainMenu {
     static func make() -> NSMenu {
         let bar = NSMenu()

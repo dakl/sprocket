@@ -1,26 +1,38 @@
 """The hole op: simple, counterbore, countersink and tapped holes."""
 
 import math
-from typing import TYPE_CHECKING
 
-from build123d import Align, Cone, Cylinder, Face, Part, Plane, Shape, Vector
+from build123d import Align, Compound, Cone, Cylinder, Face, Part, Plane, Vector, Wire
 
-from .registry import register
-from .sketch import resolve_plane, sketch_entities
-from .thread import THREAD_PROPERTIES, ThreadJson, ThreadSpec, bore, checked, face_thread, modeled
-
-if TYPE_CHECKING:
-    from sprocket_engine.replay import Context
+from sprocket_engine.b3d import cut, to_world
+from sprocket_engine.context import Context
+from sprocket_engine.model import HoleFeature, JSONObject, entity_point
+from sprocket_engine.ops.registry import register
+from sprocket_engine.ops.sketch import resolve_plane, sketch_entities
+from sprocket_engine.ops.thread import (
+    THREAD_PROPERTIES,
+    ThreadJson,
+    ThreadSpec,
+    bore,
+    checked,
+    face_thread,
+    modeled,
+)
 
 # How close, in mm and as a cosine, a bore must sit to the hole it came from.
 ON_AXIS = 1e-6
 # How far, mm, a bore may run past the reach of its hole's tool.
 IN_REACH = 1e-3
 
-VECTOR3 = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+VECTOR3: JSONObject = {
+    "type": "array",
+    "items": {"type": "number"},
+    "minItems": 3,
+    "maxItems": 3,
+}
 DOWN = (Align.CENTER, Align.CENTER, Align.MAX)
 
-SCHEMA = {
+SCHEMA: JSONObject = {
     "type": "object",
     "description": (
         "Drills holes into a solid: simple, counterbore or countersink. Place them at "
@@ -40,7 +52,7 @@ SCHEMA = {
         "base": {"type": "string", "description": "id of the feature being drilled"},
         "sketch": {
             "type": "string",
-            "description": ("id of a sketch feature whose circle centres place the holes"),
+            "description": "id of a sketch feature whose circle centres place the holes",
         },
         "entities": {
             "type": "array",
@@ -108,21 +120,24 @@ SCHEMA = {
 }
 
 
-def _centres(feature: dict, ctx: "Context") -> list[tuple[Vector, Vector]]:
+def _vector(values: list[float]) -> Vector:
+    return Vector(values[0], values[1], values[2])
+
+
+def _centres(feature: HoleFeature, ctx: Context) -> list[tuple[Vector, Vector]]:
     """Each hole as (centre, drilling direction) in world space."""
     if "points" in feature:
-        direction = Vector(*feature.get("direction", (0, 0, -1))).normalized()
-        return [(Vector(*point), direction) for point in feature["points"]]
-    sketch = ctx.features.get(feature["sketch"])
-    if sketch is None or sketch.get("type") != "sketch":
-        raise ValueError(
-            f"hole sketch {feature['sketch']!r} is not a sketch earlier in the document"
-        )
+        direction = _vector(feature.get("direction", [0, 0, -1])).normalized()
+        return [(_vector(point), direction) for point in feature["points"]]
+    sketch_id = feature.get("sketch", "")
+    sketch = ctx.sketch(sketch_id)
+    if sketch is None:
+        raise ValueError(f"hole sketch {sketch_id!r} is not a sketch earlier in the document")
     plane = resolve_plane(sketch["plane"], ctx)
     if "entities" in sketch:
         wanted = feature.get("entities")
         uvs = [
-            entity["c"]
+            entity_point(entity, "c")
             for entity in sketch_entities(sketch)
             if entity["kind"] == "circle"
             and (entity["id"] in wanted if wanted is not None else not entity.get("construction"))
@@ -132,25 +147,36 @@ def _centres(feature: dict, ctx: "Context") -> list[tuple[Vector, Vector]]:
     else:
         uvs = []
     if not uvs:
-        raise ValueError(f"sketch {feature['sketch']!r} has no circles to place holes at")
+        raise ValueError(f"sketch {sketch_id!r} has no circles to place holes at")
     direction = -plane.z_dir
-    return [(plane.from_local_coords((u, v)), direction) for u, v in uvs]
+    return [(to_world(plane, u, v), direction) for u, v in uvs]
 
 
-def _tap_spec(feature: dict) -> ThreadSpec | None:
+def _solid(shape: Compound | Wire) -> Compound:
+    # A fuse of two solids is a solid; build123d's `+` is typed for wires too.
+    if not isinstance(shape, Compound):
+        msg = "a hole tool came out as a wire"
+        raise TypeError(msg)
+    return shape
+
+
+def _tap_spec(feature: HoleFeature) -> ThreadSpec | None:
     if "thread" not in feature:
         return None
     return ThreadSpec.parse(f"hole {feature['id']}", feature["thread"])
 
 
-def _diameter(feature: dict) -> float:
+def _diameter(feature: HoleFeature) -> float:
     spec = _tap_spec(feature)
-    if "diameter" in feature or spec is None:
-        return feature["diameter"]
+    diameter = feature.get("diameter")
+    if diameter is not None:
+        return diameter
+    if spec is None:
+        raise ValueError("a hole needs a diameter, or a thread to size its tap drill")
     return round(spec.major - spec.pitch, 6)
 
 
-def _tool(feature: dict, depth: float) -> Shape:
+def _tool(feature: HoleFeature, depth: float) -> Compound:
     """One hole in its own frame: the surface at z = 0, drilled toward -Z."""
     radius = _diameter(feature) / 2
     tool = Cylinder(radius, depth, align=DOWN)
@@ -158,28 +184,29 @@ def _tool(feature: dict, depth: float) -> Shape:
     if kind == "simple":
         return tool
     if "head_diameter" not in feature:
-        raise ValueError(f"a {kind} hole needs head_diameter")
+        msg = f"a {kind} hole needs head_diameter"
+        raise ValueError(msg)
     head_radius = feature["head_diameter"] / 2
     if head_radius <= radius:
         raise ValueError("head_diameter must be larger than diameter")
     if kind == "counterbore":
         if "head_depth" not in feature:
             raise ValueError("a counterbore hole needs head_depth")
-        return tool + Cylinder(head_radius, feature["head_depth"], align=DOWN)
+        return _solid(tool + Cylinder(head_radius, feature["head_depth"], align=DOWN))
     half_angle = math.radians(feature.get("head_angle", 90)) / 2
     height = (head_radius - radius) / math.tan(half_angle)
-    return tool + Cone(radius, head_radius, height, align=DOWN)
+    return _solid(tool + Cone(radius, head_radius, height, align=DOWN))
 
 
 @register("hole", SCHEMA)
-def apply(feature: dict, ctx: "Context") -> Part:
+def apply(feature: HoleFeature, ctx: Context) -> Part:
     """Drill the holes, and tap them when the feature has a `thread`."""
     base = ctx.results[feature["base"]]
     depth = _depth(feature, base)
     shape = _tool(feature, depth)
     centres = _centres(feature, ctx)
     tools = [Plane(origin=centre, z_dir=-direction) * shape for centre, direction in centres]
-    result = Part(base.cut(*tools).solids())
+    result = Part(cut(base, *tools).solids())
     spec = _tap_spec(feature)
     if spec is None:
         return result
@@ -190,7 +217,7 @@ def apply(feature: dict, ctx: "Context") -> Part:
     return checked(modeled(result, bores, spec), result, spec.label)
 
 
-def _depth(feature: dict, base: Shape) -> float:
+def _depth(feature: HoleFeature, base: Compound) -> float:
     """How far each hole's tool reaches from its centre, mm."""
     if feature.get("through"):
         return 2 * base.bounding_box().diagonal
@@ -200,8 +227,8 @@ def _depth(feature: dict, base: Shape) -> float:
 
 
 def _bore_threads(
-    feature: dict,
-    drilled: Shape,
+    feature: HoleFeature,
+    drilled: Compound,
     centres: list[tuple[Vector, Vector]],
     depth: float,
     spec: ThreadSpec,
@@ -212,7 +239,7 @@ def _bore_threads(
     axis and inside the reach of its tool, so a coaxial bore past it is left alone.
     """
     radius = _diameter(feature) / 2
-    found = []
+    found: list[ThreadJson] = []
     for centre, direction in centres:
         mine = [
             face for face in drilled.faces() if _is_bore(face, radius, centre, direction, depth)
@@ -242,7 +269,7 @@ def _is_bore(face: Face, radius: float, centre: Vector, direction: Vector, depth
     return min(reach) > -IN_REACH and max(reach) < depth + IN_REACH
 
 
-def hole_threads(feature: dict, ctx: "Context") -> list[ThreadJson]:
+def hole_threads(feature: HoleFeature, ctx: Context) -> list[ThreadJson]:
     """The cosmetic threads of a tapped hole, for the viewer, read from its result."""
     spec = _tap_spec(feature)
     if spec is None or spec.modeled:

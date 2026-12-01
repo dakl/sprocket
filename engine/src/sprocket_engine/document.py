@@ -24,14 +24,38 @@ import json
 import operator
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict, cast, final
 
 import jsonschema
+from build123d import Compound
 
-from .materials import PRESETS
-from .ops import REGISTRY
-from .sketch_edit import assign_constraint_ids, edit_sketch
-from .sketch_reference import has_references, projector, with_references_updated
+from sprocket_engine.materials import PRESETS
+from sprocket_engine.model import (
+    JSON,
+    EntityReference,
+    JSONObject,
+    ReplayDocument,
+    SketchFeature,
+    SolveResult,
+    SolverSketch,
+    json_objects,
+    parse_json,
+    sketch_feature,
+    to_json,
+)
+from sprocket_engine.ops import REGISTRY
+from sprocket_engine.ops.reference import set_document_loader
+from sprocket_engine.replay import replay
+from sprocket_engine.sketch_edit import assign_constraint_ids, edit_sketch
+from sprocket_engine.sketch_reference import (
+    Project,
+    Projected,
+    has_references,
+    projector,
+    with_references_updated,
+)
 
 FORMAT_VERSION = 2
 
@@ -41,15 +65,32 @@ FORMAT_VERSION = 2
 # valid Python expression and would resolve to an undefined-name error.
 EXPRESSION_PREFIX = "="
 
-_BINARY = {
+# Two numbers closer than this are the same number, as a solver's float noise.
+SAME_NUMBER = 1e-9
+# A solved value within this fraction of its expression's value still is that value.
+SAME_VALUE = 1e-6
+
+_BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
+    ast.Div: lambda a, b: a / b,
     ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
+    ast.Pow: lambda a, b: _power(a, b),  # noqa: PLW0108  # _power is defined below this table
 }
-_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_UNARY: dict[type[ast.unaryop], Callable[[float], float]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _power(base: float, exponent: float) -> float:
+    # Python's ** gives an int, a float, or, for a negative base to a
+    # fractional power, a complex number.
+    found = cast("float | complex", base**exponent)
+    if isinstance(found, complex):
+        raise DocumentError(f"{base} ** {exponent} is not a real number")
+    return found
 
 
 class DocumentError(Exception):
@@ -61,19 +102,43 @@ class DocumentError(Exception):
     """
 
 
-class StaleRevision(DocumentError):
+class StaleRevisionError(DocumentError):
     """An edit based on a revision that is no longer current.
 
     Carries the current revision so the caller can re-read and retry without a
     second round trip.
     """
 
-    def __init__(self, based_on: int, current: int):
+    def __init__(self, based_on: int, current: int) -> None:
+        """Record the revision the edit was based on and the current one."""
         super().__init__(
             f"edit was based on revision {based_on}, but the document is at revision {current}"
         )
-        self.based_on = based_on
-        self.current = current
+        self.based_on: int = based_on
+        self.current: int = current
+
+
+@final
+class Snapshot(TypedDict):
+    """The editable state of a document, for undo and for 'is it saved'."""
+
+    features: list[JSONObject]
+    rollback_index: int
+    parameters: JSONObject
+    appearances: list[JSONObject]
+    bodies: dict[str, JSONObject]
+    groups: list[str]
+
+
+@final
+class TimelineEntry(TypedDict):
+    """One feature as the timeline sidebar and an agent read it."""
+
+    index: int
+    id: JSON
+    type: JSON
+    built: bool
+    author: str | None
 
 
 def evaluate(expression: str, parameters: dict[str, float]) -> float:
@@ -87,41 +152,47 @@ def evaluate(expression: str, parameters: dict[str, float]) -> float:
     are the obvious next ask, and they are deliberately absent until something
     needs them.
     """
+    tree = _parse(expression)
     try:
-        tree = ast.parse(expression, mode="eval")
-    except SyntaxError as exc:
-        raise DocumentError(f"cannot parse expression {expression!r}: {exc.msg}") from None
-
-    def walk(node):
-        if isinstance(node, ast.Expression):
-            return walk(node.body)
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
-                raise DocumentError(f"expression {expression!r} holds a non-numeric constant")
-            return node.value
-        if isinstance(node, ast.Name):
-            if node.id not in parameters:
-                known = ", ".join(sorted(parameters)) or "none"
-                raise DocumentError(
-                    f"expression {expression!r} uses unknown parameter {node.id!r} (known: {known})"
-                )
-            return parameters[node.id]
-        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            return _BINARY[type(node.op)](walk(node.left), walk(node.right))
-        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
-            return _UNARY[type(node.op)](walk(node.operand))
-        raise DocumentError(
-            f"expression {expression!r} uses {type(node).__name__}, which is not allowed here"
-        )
-
-    try:
-        value = walk(tree)
+        value = _walk(tree.body, expression, parameters)
     except ZeroDivisionError:
         raise DocumentError(f"expression {expression!r} divides by zero") from None
     return float(value)
 
 
-def resolve_parameters(parameters: dict) -> dict[str, float]:
+def _walk(node: ast.AST, expression: str, parameters: dict[str, float]) -> float:
+    """The value of one node of `expression`'s tree."""
+    if isinstance(node, ast.Constant):
+        return _constant(node, expression)
+    if isinstance(node, ast.Name):
+        return _parameter(node, expression, parameters)
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        left = _walk(node.left, expression, parameters)
+        return _BINARY[type(node.op)](left, _walk(node.right, expression, parameters))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        return _UNARY[type(node.op)](_walk(node.operand, expression, parameters))
+    raise DocumentError(
+        f"expression {expression!r} uses {type(node).__name__}, which is not allowed here"
+    )
+
+
+def _constant(node: ast.Constant, expression: str) -> float:
+    value: object = node.value
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise DocumentError(f"expression {expression!r} holds a non-numeric constant")
+    return value
+
+
+def _parameter(node: ast.Name, expression: str, parameters: dict[str, float]) -> float:
+    if node.id not in parameters:
+        known = ", ".join(sorted(parameters)) or "none"
+        raise DocumentError(
+            f"expression {expression!r} uses unknown parameter {node.id!r} (known: {known})"
+        )
+    return parameters[node.id]
+
+
+def resolve_parameters(parameters: JSONObject) -> dict[str, float]:
     """Turns a parameter table into plain numbers, resolving references between them.
 
     Raises on a cycle rather than recursing until the stack dies.
@@ -136,36 +207,47 @@ def resolve_parameters(parameters: dict) -> dict[str, float]:
             cycle = " -> ".join([*resolving[resolving.index(name) :], name])
             raise DocumentError(f"parameters form a cycle: {cycle}")
 
-        raw = parameters[name]
-        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-            raise DocumentError(f"parameter {name!r} must be a number or an expression string")
+        raw = _parameter_value(name, parameters[name])
         if not isinstance(raw, str):
-            resolved[name] = float(raw)
+            resolved[name] = raw
             return resolved[name]
-        if not raw.startswith(EXPRESSION_PREFIX):
-            raise DocumentError(
-                f"parameter {name!r} is a string, so it must start with {EXPRESSION_PREFIX!r}"
-            )
 
         resolving.append(name)
         # Resolve every name this expression mentions before evaluating it, so
         # `evaluate` only ever sees numbers and the cycle check sits here.
         expression = raw[len(EXPRESSION_PREFIX) :]
-        for node in ast.walk(_parse(expression)):
-            if isinstance(node, ast.Name):
-                if node.id not in parameters:
-                    raise DocumentError(
-                        f"parameter {name!r} references unknown parameter {node.id!r}"
-                    )
-                resolve(node.id)
-        resolving.pop()
+        for mentioned in _names_in(expression):
+            if mentioned not in parameters:
+                raise DocumentError(
+                    f"parameter {name!r} references unknown parameter {mentioned!r}"
+                )
+            _ = resolve(mentioned)
+        _ = resolving.pop()
 
         resolved[name] = evaluate(expression, resolved)
         return resolved[name]
 
     for name in parameters:
-        resolve(name)
+        _ = resolve(name)
     return resolved
+
+
+def _parameter_value(name: str, raw: JSON) -> float | str:
+    """A parameter's number, or its expression string with the prefix."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        raise DocumentError(f"parameter {name!r} must be a number or an expression string")
+    if not isinstance(raw, str):
+        return float(raw)
+    if not raw.startswith(EXPRESSION_PREFIX):
+        raise DocumentError(
+            f"parameter {name!r} is a string, so it must start with {EXPRESSION_PREFIX!r}"
+        )
+    return raw
+
+
+def _names_in(expression: str) -> list[str]:
+    """Every parameter name `expression` mentions, in the order the tree walk meets them."""
+    return [node.id for node in ast.walk(_parse(expression)) if isinstance(node, ast.Name)]
 
 
 def _parse(expression: str) -> ast.Expression:
@@ -175,7 +257,7 @@ def _parse(expression: str) -> ast.Expression:
         raise DocumentError(f"cannot parse expression {expression!r}: {exc.msg}") from None
 
 
-def resolve_value(value, parameters: dict[str, float]):
+def resolve_value(value: JSON, parameters: dict[str, float]) -> JSON:
     """Replaces expression strings with numbers, anywhere in a feature."""
     if isinstance(value, str) and value.startswith(EXPRESSION_PREFIX):
         return evaluate(value[len(EXPRESSION_PREFIX) :], parameters)
@@ -186,7 +268,18 @@ def resolve_value(value, parameters: dict[str, float]):
     return value
 
 
-def keep_expressions(old, new, parameters: dict[str, float], unlinked: list, path: str = ""):
+def resolve_object(value: JSONObject, parameters: dict[str, float]) -> JSONObject:
+    """`resolve_value` for an object, which stays an object."""
+    return {key: resolve_value(item, parameters) for key, item in value.items()}
+
+
+def keep_expressions(
+    old: JSON,
+    new: JSON,
+    parameters: dict[str, float],
+    unlinked: list[JSON],
+    path: str = "",
+) -> JSON:
     """`new` with the `"=param"` strings of `old` put back wherever the value did not change.
 
     The viewer and the engine's sketch solver work in numbers, so a sketch
@@ -200,17 +293,10 @@ def keep_expressions(old, new, parameters: dict[str, float], unlinked: list, pat
     if (
         isinstance(old, str)
         and old.startswith(EXPRESSION_PREFIX)
-        and isinstance(new, (int, float))
+        and isinstance(new, int | float)
         and not isinstance(new, bool)
     ):
-        try:
-            value = evaluate(old[len(EXPRESSION_PREFIX) :], parameters)
-        except DocumentError:
-            return new
-        if abs(value - new) <= 1e-6 * max(1.0, abs(value)):
-            return old
-        unlinked.append({"field": path, "was": old, "now": new})
-        return new
+        return _keep_number(old, new, parameters, unlinked, path)
     if isinstance(old, dict) and isinstance(new, dict):
         return {
             key: keep_expressions(
@@ -221,29 +307,54 @@ def keep_expressions(old, new, parameters: dict[str, float], unlinked: list, pat
             for key, value in new.items()
         }
     if isinstance(old, list) and isinstance(new, list):
-        if all(isinstance(item, dict) and "id" in item for item in old + new):
-            by_id = {item["id"]: item for item in old}
+        olds = [item for item in old if isinstance(item, dict) and "id" in item]
+        news = [item for item in new if isinstance(item, dict) and "id" in item]
+        if len(olds) == len(old) and len(news) == len(new):
+            # Keyed by the id's JSON text, since an id need not be a string.
+            # The last match wins, as a dict built in order gives.
+            by_id = {json.dumps(item["id"]): item for item in olds}
             return [
-                keep_expressions(
-                    by_id[item["id"]],
-                    item,
-                    parameters,
-                    unlinked,
-                    f"{path}[{item['id']}]",
-                )
-                if item["id"] in by_id
+                keep_expressions(match, item, parameters, unlinked, f"{path}[{item['id']}]")
+                if (match := by_id.get(json.dumps(item["id"]))) is not None
                 else item
-                for item in new
+                for item in news
             ]
         if len(old) == len(new):
             return [
                 keep_expressions(a, b, parameters, unlinked, f"{path}[{i}]")
-                for i, (a, b) in enumerate(zip(old, new, strict=False))
+                for i, (a, b) in enumerate(zip(old, new, strict=True))
             ]
     return new
 
 
-def validate_feature(feature, parameters: dict[str, float]) -> dict:
+def _keep_number(
+    old: str, new: float, parameters: dict[str, float], unlinked: list[JSON], path: str
+) -> JSON:
+    """`old`, the expression, while `new` still equals its value; otherwise `new`."""
+    try:
+        value = evaluate(old[len(EXPRESSION_PREFIX) :], parameters)
+    except DocumentError:
+        return new
+    if abs(value - new) <= SAME_VALUE * max(1.0, abs(value)):
+        return old
+    unlinked.append({"field": path, "was": old, "now": new})
+    return new
+
+
+def _keep_object(
+    old: JSONObject,
+    new: JSONObject,
+    parameters: dict[str, float],
+    unlinked: list[JSON],
+) -> JSONObject:
+    """`keep_expressions` for a feature, which stays an object."""
+    kept = keep_expressions(old, new, parameters, unlinked)
+    if not isinstance(kept, dict):
+        raise TypeError("keeping expressions turned an object into something else")
+    return kept
+
+
+def validate_feature(feature: JSON, parameters: dict[str, float]) -> JSONObject:
     """Checks one feature against its op's JSON Schema and returns it resolved.
 
     Validation runs on the resolved feature, never the raw one: the schemas say
@@ -255,17 +366,119 @@ def validate_feature(feature, parameters: dict[str, float]) -> dict:
     feature_id = feature.get("id")
     if not isinstance(feature_id, str) or not feature_id:
         raise DocumentError("a feature needs a non-empty string 'id'")
-    op = REGISTRY.get(feature.get("type"))
+    op_type = feature.get("type")
+    op = REGISTRY.get(op_type) if isinstance(op_type, str) else None
     if op is None:
         known = ", ".join(sorted(REGISTRY))
-        raise DocumentError(f"unknown op type {feature.get('type')!r} (known: {known})")
+        raise DocumentError(f"unknown op type {op_type!r} (known: {known})")
 
-    resolved = resolve_value(feature, parameters)
+    resolved = resolve_object(feature, parameters)
     try:
         op.validate(resolved)
     except jsonschema.ValidationError as exc:
         raise DocumentError(f"feature {feature_id!r} failed validation: {exc.message}") from None
     return resolved
+
+
+def _text(value: JSON) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _index(value: JSON) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DocumentError("'index' must be an integer")
+    return value
+
+
+def _read_object(path: Path) -> tuple[bytes, JSONObject]:
+    """The file's bytes, and the JSON object they hold."""
+    try:
+        raw_bytes = path.read_bytes()
+        raw = raw_bytes.decode()
+    except OSError as exc:
+        raise DocumentError(f"cannot read document {path}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        # A ValueError, not an OSError, so the clause above does not catch
+        # it. Pointing at an .stl or .step instead of the .sprocket file lands here.
+        raise DocumentError(f"{path} is not UTF-8 text, so it is not a document") from None
+    try:
+        data = parse_json(raw)
+    except ValueError as exc:
+        raise DocumentError(f"{path} is not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise DocumentError(f"{path}: a document must be a JSON object")
+    return raw_bytes, data
+
+
+def _features_of(path: Path, data: JSONObject) -> list[JSONObject]:
+    # Present, not merely well formed. A file with no `features` at all is
+    # a typo or the wrong file far more often than it is an empty part,
+    # and defaulting it to [] builds nothing and reports success.
+    features = data.get("features")
+    if not isinstance(features, list) or not all(isinstance(item, dict) for item in features):
+        raise DocumentError(f"{path}: 'features' must be a list of objects")
+    return [item for item in features if isinstance(item, dict)]
+
+
+def _rollback_index_of(path: Path, data: JSONObject, count: int) -> int:
+    rollback_index = data.get("rollback_index", count)
+    if isinstance(rollback_index, bool) or not isinstance(rollback_index, int):
+        raise DocumentError(f"{path}: 'rollback_index' must be an integer")
+    if not 0 <= rollback_index <= count:
+        raise DocumentError(f"{path}: 'rollback_index' is {rollback_index}, outside 0..{count}")
+    return rollback_index
+
+
+def _object_of(path: Path, data: JSONObject, key: str) -> JSONObject:
+    value = data.get(key, {})
+    if not isinstance(value, dict):
+        raise DocumentError(f"{path}: {key!r} must be a JSON object")
+    return value
+
+
+def _revision_of(path: Path, data: JSONObject) -> int:
+    revision = data.get("revision", 0)
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise DocumentError(f"{path}: 'revision' must be a non-negative integer")
+    return revision
+
+
+def _log_of(path: Path, data: JSONObject) -> list[JSONObject]:
+    log = data.get("log", [])
+    if not isinstance(log, list):
+        raise DocumentError(f"{path}: 'log' must be a list")
+    return [entry for entry in log if isinstance(entry, dict)]
+
+
+def _bodies_of(path: Path, data: JSONObject) -> dict[str, JSONObject]:
+    value = data.get("bodies", {})
+    if not isinstance(value, dict):
+        raise DocumentError(f"{path}: 'bodies' must be a JSON object keyed by body id")
+    bodies: dict[str, JSONObject] = {}
+    for body_id, settings in value.items():
+        try:
+            bodies[body_id] = _check_body_settings(settings)
+        except DocumentError as exc:
+            raise DocumentError(f"{path}: body {body_id!r}: {exc}") from None
+    return bodies
+
+
+def _body_ids(value: JSON) -> list[str]:
+    """One body id, or a list of them, as set_visibility takes it from JSON."""
+    given = value if isinstance(value, list) else [value]
+    body_ids = [item for item in given if isinstance(item, str)]
+    if len(body_ids) != len(given):
+        raise DocumentError("a body id must be a string")
+    if not body_ids:
+        raise DocumentError("set_visibility needs at least one body id")
+    return body_ids
+
+
+def _groups_of(path: Path, data: JSONObject) -> list[str]:
+    try:
+        return _check_groups(data.get("groups", []))
+    except DocumentError as exc:
+        raise DocumentError(f"{path}: {exc}") from None
 
 
 class Document:
@@ -276,44 +489,48 @@ class Document:
     beside the first is a crash, not a race.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # one argument per field of the file
         self,
-        features: list[dict] | None = None,
+        features: list[JSONObject] | None = None,
         rollback_index: int | None = None,
-        parameters: dict | None = None,
+        parameters: JSONObject | None = None,
+        *,
         revision: int = 0,
-        log: list[dict] | None = None,
+        log: list[JSONObject] | None = None,
         path: Path | None = None,
-        appearances: list[dict] | None = None,
-        bodies: dict | None = None,
-        groups: list | None = None,
-    ):
-        self.features = list(features or [])
-        self.rollback_index = len(self.features) if rollback_index is None else rollback_index
-        self.parameters = dict(parameters or {})
+        appearances: list[JSONObject] | None = None,
+        bodies: dict[str, JSONObject] | None = None,
+        groups: list[str] | None = None,
+    ) -> None:
+        """Hold the given state. Nothing is checked here: `load` checks a file."""
+        self.features: list[JSONObject] = list(features or [])
+        self.rollback_index: int = len(self.features) if rollback_index is None else rollback_index
+        self.parameters: JSONObject = dict(parameters or {})
         # Colours by region, applied at mesh export: [{"color": "#rrggbb",
         # "select": <selector>}].
-        self.appearances = list(appearances or [])
+        self.appearances: list[JSONObject] = list(appearances or [])
         # Settings per body, keyed by body id:
         # {"name", "color", "visible", "ghost", "material", "group"}.
         # An entry with no feature of that id is left over from a delete made
         # before deletes dropped it, so it is dropped here.
-        ids = {feature.get("id") for feature in self.features}
-        self.bodies = {key: value for key, value in (bodies or {}).items() if key in ids}
+        ids = {item for feature in self.features if isinstance(item := feature.get("id"), str)}
+        self.bodies: dict[str, JSONObject] = {
+            key: value for key, value in (bodies or {}).items() if key in ids
+        }
         # Body groups made on their own, so they last while empty. A group a body
         # names is there anyway, and so is every group above one: "Arm/Upper" is
         # inside "Arm".
-        self.groups = list(groups or [])
-        self.revision = revision
-        self.log = list(log or [])
-        self.path = Path(path) if path else None
+        self.groups: list[str] = list(groups or [])
+        self.revision: int = revision
+        self.log: list[JSONObject] = list(log or [])
+        self.path: Path | None = Path(path) if path else None
         # The hash of the bytes last read from or written to `path`. The daemon
         # compares the file against it to tell its own save from someone else's.
         self.saved_sha256: str | None = None
         # The editable state as the file holds it, for `has_unsaved_changes`. The
         # file's bytes cannot tell: they carry the revision and the log, so an
         # undo back to the saved state still writes different bytes.
-        self.saved_snapshot: dict | None = None
+        self.saved_snapshot: Snapshot | None = None
 
     # ---- loading and saving ------------------------------------------------
 
@@ -330,100 +547,43 @@ class Document:
         revision 0 with no parameters and an empty log.
         """
         path = Path(path)
+        raw_bytes, data = _read_object(path)
+        features = _features_of(path, data)
         try:
-            raw_bytes = path.read_bytes()
-            raw = raw_bytes.decode()
-        except OSError as exc:
-            raise DocumentError(f"cannot read document {path}: {exc.strerror}") from None
-        except UnicodeDecodeError:
-            # A ValueError, not an OSError, so the clause above does not catch
-            # it. Pointing at an .stl or .step instead of the .sprocket file lands here.
-            raise DocumentError(f"{path} is not UTF-8 text, so it is not a document") from None
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise DocumentError(f"{path} is not valid JSON: {exc}") from None
-        if not isinstance(data, dict):
-            raise DocumentError(f"{path}: a document must be a JSON object")
-
-        # Present, not merely well formed. A file with no `features` at all is
-        # a typo or the wrong file far more often than it is an empty part,
-        # and defaulting it to [] builds nothing and reports success.
-        features = data.get("features")
-        if not isinstance(features, list) or not all(isinstance(item, dict) for item in features):
-            raise DocumentError(f"{path}: 'features' must be a list of objects")
-
-        rollback_index = data.get("rollback_index", len(features))
-        if isinstance(rollback_index, bool) or not isinstance(rollback_index, int):
-            raise DocumentError(f"{path}: 'rollback_index' must be an integer")
-        if not 0 <= rollback_index <= len(features):
-            raise DocumentError(
-                f"{path}: 'rollback_index' is {rollback_index}, outside 0..{len(features)}"
-            )
-
-        parameters = data.get("parameters", {})
-        if not isinstance(parameters, dict):
-            raise DocumentError(f"{path}: 'parameters' must be a JSON object")
-
-        revision = data.get("revision", 0)
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
-            raise DocumentError(f"{path}: 'revision' must be a non-negative integer")
-
-        log = data.get("log", [])
-        if not isinstance(log, list):
-            raise DocumentError(f"{path}: 'log' must be a list")
-
-        appearances = data.get("appearances", [])
-        try:
-            _check_appearances(appearances)
+            appearances = _check_appearances(data.get("appearances", []))
         except DocumentError as exc:
             raise DocumentError(f"{path}: {exc}") from None
-
-        bodies = data.get("bodies", {})
-        if not isinstance(bodies, dict):
-            raise DocumentError(f"{path}: 'bodies' must be a JSON object keyed by body id")
-        for body_id, settings in bodies.items():
-            try:
-                _check_body_settings(settings)
-            except DocumentError as exc:
-                raise DocumentError(f"{path}: body {body_id!r}: {exc}") from None
-
-        groups = data.get("groups", [])
-        try:
-            _check_groups(groups)
-        except DocumentError as exc:
-            raise DocumentError(f"{path}: {exc}") from None
-
         for feature in features:
             assign_constraint_ids(feature)
         document = cls(
             features,
-            rollback_index,
-            parameters,
-            revision,
-            log,
-            path,
-            appearances,
-            bodies,
-            groups,
+            _rollback_index_of(path, data, len(features)),
+            _object_of(path, data, "parameters"),
+            revision=_revision_of(path, data),
+            log=_log_of(path, data),
+            path=path,
+            appearances=appearances,
+            bodies=_bodies_of(path, data),
+            groups=_groups_of(path, data),
         )
-        resolve_parameters(document.parameters)  # fail at open, not at first build
+        _ = resolve_parameters(document.parameters)  # fail at open, not at first build
         document.saved_sha256 = hashlib.sha256(raw_bytes).hexdigest()
         document.saved_snapshot = document.snapshot()
         return document
 
-    def to_json(self) -> dict:
+    def to_json(self) -> JSONObject:
+        """The document as its file holds it."""
         return {
             "format_version": FORMAT_VERSION,
-            "features": self.features,
+            "features": [*self.features],
             "rollback_index": self.rollback_index,
             "parameters": self.parameters,
-            "appearances": self.appearances,
-            "bodies": self.bodies,
+            "appearances": [*self.appearances],
+            "bodies": {**self.bodies},
             # Only when set, so a file with no saved groups keeps its bytes.
-            **({"groups": self.groups} if self.groups else {}),
+            **({"groups": [*self.groups]} if self.groups else {}),
             "revision": self.revision,
-            "log": self.log,
+            "log": [*self.log],
         }
 
     def save(self, path: Path | None = None) -> Path:
@@ -438,9 +598,9 @@ class Document:
         if target is None:
             raise DocumentError("this document has no path, so it cannot be saved")
         temporary = target.with_name(target.name + ".tmp")
-        data = (json.dumps(self.to_json(), indent=2) + "\n").encode()
-        temporary.write_bytes(data)
-        temporary.replace(target)
+        data = (json_text(self.to_json()) + "\n").encode()
+        _ = temporary.write_bytes(data)
+        _ = temporary.replace(target)
         self.path = target
         self.saved_sha256 = hashlib.sha256(data).hexdigest()
         self.saved_snapshot = self.snapshot()
@@ -460,9 +620,10 @@ class Document:
     # ---- reading -----------------------------------------------------------
 
     def resolved_parameters(self) -> dict[str, float]:
+        """The parameter table, every value a number."""
         return resolve_parameters(self.parameters)
 
-    def for_replay(self) -> dict:
+    def for_replay(self) -> ReplayDocument:
         """The plain document `replay()` takes: numbers only, no log.
 
         A reference's `file` becomes absolute, against this document's folder,
@@ -470,11 +631,12 @@ class Document:
         BREP cache key changes when the referenced file does.
         """
         parameters = self.resolved_parameters()
-        features = [resolve_value(feature, parameters) for feature in self.features]
+        features = [resolve_object(feature, parameters) for feature in self.features]
         sources = dict(self.reference_sources())
         for index, feature in enumerate(features):
-            if feature.get("id") in sources:
-                path = sources[feature["id"]]
+            feature_id = feature.get("id")
+            if isinstance(feature_id, str) and feature_id in sources:
+                path = sources[feature_id]
                 features[index] = {
                     **feature,
                     "file": str(path),
@@ -482,20 +644,20 @@ class Document:
                 }
         return {"features": features, "rollback_index": self.rollback_index}
 
-    def reference_sources(self) -> list[tuple[str, Path]]:
+    def reference_sources(self) -> list[tuple[str | None, Path]]:
         """(feature id, absolute path) for each `reference` feature with a file."""
         folder = self.path.parent if self.path else Path.cwd()
         return [
-            (feature.get("id"), (folder / feature["file"]).resolve())
+            (_text(feature.get("id")), (folder / file).resolve())
             for feature in self.features
-            if feature.get("type") == "reference" and isinstance(feature.get("file"), str)
+            if feature.get("type") == "reference" and isinstance(file := feature.get("file"), str)
         ]
 
     def referenced_files(self) -> list[Path]:
         """Every file this document's build reads, references of references included.
 
-        Every file this document's build reads besides itself: its references, and theirs,
-        and so on. A cycle is cut where it closes.
+        Its references, and theirs, and so on, but not itself. A cycle is cut
+        where it closes.
         """
         found: list[Path] = []
         pending = [path for _, path in self.reference_sources()]
@@ -507,13 +669,14 @@ class Document:
             pending.extend(_nested_references(path))
         return found
 
-    def index_of(self, feature_id: str) -> int:
+    def index_of(self, feature_id: JSON) -> int:
+        """The position of the feature with `feature_id`."""
         for index, feature in enumerate(self.features):
             if feature.get("id") == feature_id:
                 return index
         raise DocumentError(f"no feature with id {feature_id!r}")
 
-    def timeline(self) -> list[dict]:
+    def timeline(self) -> list[TimelineEntry]:
         """The feature list as the timeline sidebar and an agent read it.
 
         `built` says whether the rollback bar includes the feature, which is
@@ -523,15 +686,15 @@ class Document:
         return [
             {
                 "index": index,
-                "id": feature.get("id"),
+                "id": (feature_id := feature.get("id")),
                 "type": feature.get("type"),
                 "built": index < self.rollback_index,
-                "author": authors.get(feature.get("id")),
+                "author": authors.get(feature_id) if isinstance(feature_id, str) else None,
             }
             for index, feature in enumerate(self.features)
         ]
 
-    def _authors(self) -> dict:
+    def _authors(self) -> dict[str, str | None]:
         """Who added each feature, read back off the log in one pass.
 
         Newest insert wins, because a deleted-then-reinserted id belongs to
@@ -539,15 +702,16 @@ class Document:
         a 931-feature document with a 1000-entry log spent 0.3 s per change
         in the old per-feature scan.
         """
-        authors = {}
+        authors: dict[str, str | None] = {}
         for entry in self.log:
-            if entry.get("action") == "insert":
-                authors[entry.get("feature_id")] = entry.get("author")
+            feature_id = entry.get("feature_id")
+            if entry.get("action") == "insert" and isinstance(feature_id, str):
+                authors[feature_id] = _text(entry.get("author"))
         return authors
 
     # ---- editing -----------------------------------------------------------
 
-    def apply_edits(self, edits: list[dict], base_revision: int | None, author: str) -> int:
+    def apply_edits(self, edits: JSON, base_revision: int | None, author: str) -> int:
         """Applies a list of edits as one unit and returns the new revision.
 
         All or nothing. The edits run against a copy, and the copy replaces the
@@ -559,7 +723,7 @@ class Document:
         CLI and the tests use. Every networked client passes a real revision.
         """
         if base_revision is not None and base_revision != self.revision:
-            raise StaleRevision(base_revision, self.revision)
+            raise StaleRevisionError(base_revision, self.revision)
         if not isinstance(edits, list) or not edits:
             raise DocumentError("apply_edits needs a non-empty list of edits")
 
@@ -567,8 +731,7 @@ class Document:
             self.features,
             self.rollback_index,
             self.parameters,
-            self.revision,
-            [],
+            revision=self.revision,
             appearances=copy.deepcopy(self.appearances),
             bodies=copy.deepcopy(self.bodies),
             groups=list(self.groups),
@@ -587,7 +750,7 @@ class Document:
             self.log.append(entry)
         return self.revision
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> Snapshot:
         """The editable state, deep-copied, for undo.
 
         The log is not part of it: undoing an edit is itself an entry in the
@@ -605,7 +768,12 @@ class Document:
         )
 
     def restore(
-        self, snapshot: dict, author: str, log: bool = True, action: str = "restore"
+        self,
+        snapshot: Snapshot,
+        author: str,
+        *,
+        log: bool = True,
+        action: str = "restore",
     ) -> int:
         """Puts back a state taken with `snapshot()` and returns the new revision.
 
@@ -615,9 +783,9 @@ class Document:
         self.features = copy.deepcopy(snapshot["features"])
         self.rollback_index = snapshot["rollback_index"]
         self.parameters = copy.deepcopy(snapshot["parameters"])
-        self.appearances = copy.deepcopy(snapshot.get("appearances", []))
-        self.bodies = copy.deepcopy(snapshot.get("bodies", {}))
-        self.groups = list(snapshot.get("groups", []))
+        self.appearances = copy.deepcopy(snapshot["appearances"])
+        self.bodies = copy.deepcopy(snapshot["bodies"])
+        self.groups = list(snapshot["groups"])
         self.revision += 1
         if log:
             self.log.append(
@@ -630,7 +798,7 @@ class Document:
             )
         return self.revision
 
-    def set_visibility(self, body_id, visible: object = None, ghost: object = None) -> int:
+    def set_visibility(self, body_id: JSON, visible: JSON = None, ghost: JSON = None) -> int:
         """Shows, hides or ghosts one body, or a list of them as one change.
 
         A ghost draws translucent, with faint edges. This is view state, saved
@@ -640,9 +808,7 @@ class Document:
         is stored only where it differs from that default. The flags come from
         JSON, so they are checked here.
         """
-        body_ids = body_id if isinstance(body_id, list) else [body_id]
-        if not body_ids:
-            raise DocumentError("set_visibility needs at least one body id")
+        body_ids = _body_ids(body_id)
         indices = [self.index_of(item) for item in body_ids]
         if visible is None and ghost is None:
             message = "set_visibility needs 'visible' or 'ghost'"
@@ -651,28 +817,33 @@ class Document:
             if value is not None and not isinstance(value, bool):
                 message = f"'{name}' must be true or false"
                 raise DocumentError(message)
-        for body_id, index in zip(body_ids, indices):
-            settings = dict(self.bodies.get(body_id, {}))
-            if visible is not None:
-                settings.pop("visible", None)
-                if not visible:
-                    settings["visible"] = False
-            if ghost is not None:
-                settings.pop("ghost", None)
-                if ghost != (self.features[index].get("type") == "reference"):
-                    settings["ghost"] = ghost
-            if settings:
-                self.bodies[body_id] = settings
-            else:
-                self.bodies.pop(body_id, None)
+        for one, index in zip(body_ids, indices, strict=True):
+            reference = self.features[index].get("type") == "reference"
+            self._show(one, reference=reference, visible=visible, ghost=ghost)
         self.revision += 1
         return self.revision
 
-    def _apply_one(self, edit: dict, author: str) -> dict:
+    def _show(self, body_id: str, *, reference: bool, visible: JSON, ghost: JSON) -> None:
+        """Stores one body's visible and ghost flags, each only where it is not the default."""
+        settings: JSONObject = dict(self.bodies.get(body_id, {}))
+        if visible is not None:
+            _ = settings.pop("visible", None)
+            if not visible:
+                settings["visible"] = False
+        if ghost is not None:
+            _ = settings.pop("ghost", None)
+            if ghost != reference:
+                settings["ghost"] = ghost
+        if settings:
+            self.bodies[body_id] = settings
+        else:
+            _ = self.bodies.pop(body_id, None)
+
+    def _apply_one(self, edit: JSON, author: str) -> JSONObject:
         if not isinstance(edit, dict):
             raise DocumentError("an edit must be a JSON object")
         kind = edit.get("op")
-        handler = {
+        handlers: dict[str, Callable[[JSONObject], JSONObject]] = {
             "insert": self._insert,
             "update": self._update,
             "delete": self._delete,
@@ -683,7 +854,8 @@ class Document:
             "set_body": self._set_body,
             "set_appearances": self._set_appearances,
             "set_groups": self._set_groups,
-        }.get(kind)
+        }
+        handler = handlers.get(kind) if isinstance(kind, str) else None
         if handler is None:
             raise DocumentError(
                 f"unknown edit op {kind!r} (known: insert, update, delete, move, "
@@ -692,17 +864,17 @@ class Document:
         detail = handler(edit)
         return {"author": author, "action": kind, "at": _now(), **detail}
 
-    def _insert(self, edit: dict) -> dict:
+    def _insert(self, edit: JSONObject) -> JSONObject:
         feature = edit.get("feature")
-        validate_feature(feature, self.resolved_parameters())
+        _ = validate_feature(feature, self.resolved_parameters())
+        if not isinstance(feature, dict):
+            raise DocumentError("a feature must be a JSON object")
         assign_constraint_ids(feature)
         feature_id = feature["id"]
         if any(existing.get("id") == feature_id for existing in self.features):
             raise DocumentError(f"a feature with id {feature_id!r} already exists")
 
-        index = edit.get("index", len(self.features))
-        if isinstance(index, bool) or not isinstance(index, int):
-            raise DocumentError("'index' must be an integer")
+        index = _index(edit.get("index", len(self.features)))
         if not 0 <= index <= len(self.features):
             raise DocumentError(f"index {index} is outside 0..{len(self.features)}")
         self._check_references(feature, available=self.features[:index])
@@ -714,24 +886,26 @@ class Document:
             self.rollback_index += 1
         return {"feature_id": feature_id, "index": index}
 
-    def _update(self, edit: dict) -> dict:
+    def _update(self, edit: JSONObject) -> JSONObject:
         feature = edit.get("feature")
         parameters = self.resolved_parameters()
-        validate_feature(feature, parameters)
+        _ = validate_feature(feature, parameters)
+        if not isinstance(feature, dict):
+            raise DocumentError("a feature must be a JSON object")
         assign_constraint_ids(feature)
         feature_id = edit.get("id", feature.get("id"))
         index = self.index_of(feature_id)
         if feature["id"] != feature_id:
             raise DocumentError("an update cannot change a feature's id")
         self._check_references(feature, available=self.features[:index])
-        unlinked = []
-        self.features[index] = keep_expressions(self.features[index], feature, parameters, unlinked)
-        detail = {"feature_id": feature_id, "index": index}
+        unlinked: list[JSON] = []
+        self.features[index] = _keep_object(self.features[index], feature, parameters, unlinked)
+        detail: JSONObject = {"feature_id": feature_id, "index": index}
         if unlinked:
             detail["unlinked"] = unlinked
         return detail
 
-    def _delete(self, edit: dict) -> dict:
+    def _delete(self, edit: JSONObject) -> JSONObject:
         feature_id = edit.get("id")
         index = self.index_of(feature_id)
         dependants = [
@@ -748,17 +922,15 @@ class Document:
         # A body's settings are keyed by the id of the feature that starts it. Left
         # behind, they would dress the next feature to get that id. Undo brings
         # them back, since the snapshot holds the bodies table.
-        self.bodies.pop(feature_id, None)
+        _ = self.bodies.pop(str(feature_id), None)
         if index < self.rollback_index:
             self.rollback_index -= 1
         return {"feature_id": feature_id, "index": index}
 
-    def _move(self, edit: dict) -> dict:
+    def _move(self, edit: JSONObject) -> JSONObject:
         feature_id = edit.get("id")
         index = self.index_of(feature_id)
-        target = edit.get("index")
-        if isinstance(target, bool) or not isinstance(target, int):
-            raise DocumentError("'index' must be an integer")
+        target = _index(edit.get("index"))
         if not 0 <= target < len(self.features):
             raise DocumentError(f"index {target} is outside 0..{len(self.features) - 1}")
 
@@ -769,16 +941,14 @@ class Document:
         self._check_order()
         return {"feature_id": feature_id, "index": target, "from_index": index}
 
-    def _set_rollback(self, edit: dict) -> dict:
-        index = edit.get("index")
-        if isinstance(index, bool) or not isinstance(index, int):
-            raise DocumentError("'index' must be an integer")
+    def _set_rollback(self, edit: JSONObject) -> JSONObject:
+        index = _index(edit.get("index"))
         if not 0 <= index <= len(self.features):
             raise DocumentError(f"rollback index {index} is outside 0..{len(self.features)}")
         self.rollback_index = index
         return {"index": index}
 
-    def _set_parameter(self, edit: dict) -> dict:
+    def _set_parameter(self, edit: JSONObject) -> JSONObject:
         name = edit.get("name")
         if not isinstance(name, str) or not name.isidentifier():
             raise DocumentError(f"parameter name {name!r} must be a valid identifier")
@@ -797,12 +967,12 @@ class Document:
         resolved = resolve_parameters(candidate)
         self.parameters = candidate
         for feature in self.features:
-            validate_feature(feature, resolved)
-        detail = {"name": name, "value": value}
+            _ = validate_feature(feature, resolved)
+        detail: JSONObject = {"name": name, "value": value}
         detail.update(self._resolve_sketches(before, resolved))
         return detail
 
-    def _resolve_sketches(self, before: dict, after: dict) -> dict:
+    def _resolve_sketches(self, before: dict[str, float], after: dict[str, float]) -> JSONObject:
         """Solves again each sketch whose numbers a parameter change moved.
 
         Replay trusts the stored entities and does not solve, so a dimension
@@ -817,58 +987,75 @@ class Document:
         the conflicting constraints. Without the solver nothing can move: the
         reply lists such sketches as `unsolved`, so nobody trusts stale geometry.
         """
-        unsolved, unlinked = [], []
-        solver = False  # not imported until a sketch needs it: planegcs is slow to load
+        unsolved: list[JSON] = []
+        unlinked: list[JSON] = []
+        # Not imported until a sketch needs it: planegcs is slow to load.
+        solve: Callable[[SolverSketch], SolveResult] | None = None
+        solver_missing = False
         for index, stored in enumerate(self.features):
             if stored.get("type") != "sketch" or "entities" not in stored:
                 continue
-            old, new = resolve_value(stored, before), resolve_value(stored, after)
+            old = resolve_object(stored, before)
+            new = resolve_object(stored, after)
             if old["entities"] == new["entities"] and old.get("constraints") == new.get(
                 "constraints"
             ):
                 continue
-            if solver is False:
-                try:
-                    from . import solver
-                except ImportError:
-                    solver = None
-            if solver is None:
+            if solve is None and not solver_missing:
+                solve = _solver()
+                solver_missing = solve is None
+            if solve is None:
                 unsolved.append(stored["id"])
                 continue
-            if has_references(new):
-                try:
-                    new = with_references_updated(new, self._projector(index, after))
-                except Exception:  # noqa: BLE001
-                    # A reference that does not resolve is that
-                    # feature's own failure to report, not this
-                    # edit's.
-                    unsolved.append(stored["id"])
-                    continue
-            constraints = new.get("constraints", [])
-            result = solver.solve({"entities": new["entities"], "constraints": constraints})
-            if not result["ok"]:
-                names = ", ".join(
-                    f"{constraints[i].get('id', i)} ({constraints[i]['kind']})"
-                    for i in result["conflicting"]
-                )
-                raise DocumentError(
-                    f"that value leaves sketch {stored['id']!r} with no solution"
-                    + (f". These constraints conflict: {names}" if names else "")
-                )
-            self.features[index] = keep_expressions(
-                stored,
-                {**stored, "entities": result["sketch"]["entities"]},
-                after,
-                unlinked,
+            sketch = sketch_feature(new)
+            if sketch is None:
+                continue
+            solved = self._solved_entities(index, sketch, has_references(new), after, solve)
+            if solved is None:
+                unsolved.append(stored["id"])
+                continue
+            self.features[index] = _keep_object(
+                stored, {**stored, "entities": solved}, after, unlinked
             )
-        detail = {}
+        detail: JSONObject = {}
         if unsolved:
             detail["unsolved"] = unsolved
         if unlinked:
             detail["unlinked"] = unlinked
         return detail
 
-    def _edit_sketch(self, edit: dict) -> dict:
+    def _solved_entities(
+        self,
+        index: int,
+        sketch: SketchFeature,
+        references: bool,  # noqa: FBT001  # whether to project its references again first
+        after: dict[str, float],
+        solve: Callable[[SolverSketch], SolveResult],
+    ) -> JSON | None:
+        """The entities of `sketch` solved with the new numbers.
+
+        None when one of its references does not resolve: that is the
+        referencing feature's own failure to report, not this edit's.
+        """
+        if references:
+            try:
+                sketch = with_references_updated(sketch, self._projector(index, after))
+            except Exception:  # noqa: BLE001
+                return None
+        constraints = sketch.get("constraints", [])
+        result = solve({"entities": sketch.get("entities", []), "constraints": constraints})
+        if not result["ok"]:
+            names = ", ".join(
+                f"{constraints[i].get('id', i)} ({constraints[i]['kind']})"
+                for i in result["conflicting"]
+            )
+            raise DocumentError(
+                f"that value leaves sketch {sketch['id']!r} with no solution"
+                + (f". These constraints conflict: {names}" if names else "")
+            )
+        return to_json({**sketch, "entities": result["sketch"]["entities"]})["entities"]
+
+    def _edit_sketch(self, edit: JSONObject) -> JSONObject:
         feature_id = edit.get("id")
         index = self.index_of(feature_id)
         feature = copy.deepcopy(self.features[index])
@@ -879,43 +1066,43 @@ class Document:
             detail = edit_sketch(
                 feature,
                 edit,
-                lambda draft: resolve_value(draft, parameters),
+                lambda draft: resolve_object(draft, parameters),
                 self._projector(index, parameters),
             )
         except ValueError as exc:
             raise DocumentError(str(exc)) from None
-        validate_feature(feature, parameters)
-        unlinked = []
-        self.features[index] = keep_expressions(self.features[index], feature, parameters, unlinked)
+        _ = validate_feature(feature, parameters)
+        unlinked: list[JSON] = []
+        self.features[index] = _keep_object(self.features[index], feature, parameters, unlinked)
         if unlinked:
             detail["unlinked"] = unlinked
         return {"feature_id": feature_id, "index": index, **detail}
 
-    def _projector(self, index: int, parameters: dict):
+    def _projector(self, index: int, parameters: dict[str, float]) -> Project:
         """Turns a reference's source into the entity it projects to, for the sketch at `index`.
 
         The features before the sketch are built on the first call, because a
         sketch on a face finds its plane in them. Only an edit that projects
         or re-projects pays for that.
         """
-        built = []
+        built: list[Project] = []
 
-        def project(source):
+        def project(source: EntityReference) -> Projected:
             if not built:
-                from .replay import replay
-
                 earlier = self.for_replay()["features"][:index]
                 _, ctx = replay(
                     {"features": earlier, "rollback_index": len(earlier)},
                     return_context=True,
                 )
-                plane = resolve_value(self.features[index], parameters)["plane"]
-                built.append(projector(plane, ctx))
+                sketch = sketch_feature(resolve_object(self.features[index], parameters))
+                if sketch is None:
+                    raise DocumentError("only a sketch projects references")
+                built.append(projector(sketch["plane"], ctx))
             return built[0](source)
 
         return project
 
-    def sync_references(self, built: dict) -> None:
+    def sync_references(self, built: dict[str, JSONObject]) -> None:
         """Copies solved reference entities back into the stored sketches.
 
         Copies the solved entities of sketches with projected references back into the
@@ -925,15 +1112,18 @@ class Document:
         """
         parameters = self.resolved_parameters()
         for index, stored in enumerate(self.features):
-            fresh = built.get(stored.get("id"))
+            stored_id = _text(stored.get("id"))
+            fresh = built.get(stored_id) if stored_id is not None else None
             if stored.get("type") != "sketch" or fresh is None or not has_references(fresh):
                 continue
-            if not _same_numbers(resolve_value(stored, parameters)["entities"], fresh["entities"]):
-                self.features[index] = keep_expressions(
-                    stored, {**stored, "entities": fresh["entities"]}, parameters, []
+            if not _same_numbers(
+                resolve_object(stored, parameters).get("entities"), fresh.get("entities")
+            ):
+                self.features[index] = _keep_object(
+                    stored, {**stored, "entities": fresh.get("entities")}, parameters, []
                 )
 
-    def _set_body(self, edit: dict) -> dict:
+    def _set_body(self, edit: JSONObject) -> JSONObject:
         """Changes one body's name, colour, material or group.
 
         A field set to None goes back to its default. The body id is the id of
@@ -941,7 +1131,9 @@ class Document:
         Visibility is not an edit: see `set_visibility`.
         """
         body_id = edit.get("id")
-        self.index_of(body_id)
+        _ = self.index_of(body_id)
+        if not isinstance(body_id, str):
+            raise DocumentError("a body id must be a string")
         if "visible" in edit or "ghost" in edit:
             raise DocumentError("visibility is view state, not an edit: use set_visibility")
         settings = dict(self.bodies.get(body_id, {}))
@@ -949,45 +1141,44 @@ class Document:
             if name not in edit:
                 continue
             if edit[name] is None:
-                settings.pop(name, None)
+                _ = settings.pop(name, None)
             else:
                 settings[name] = edit[name]
-        _check_body_settings(settings)
+        settings = _check_body_settings(settings)
         if settings:
             self.bodies[body_id] = settings
         else:
-            self.bodies.pop(body_id, None)
+            _ = self.bodies.pop(body_id, None)
         return {
             "body": body_id,
             **{name: edit[name] for name in BODY_EDIT_FIELDS if name in edit},
         }
 
-    def _set_groups(self, edit: dict) -> dict:
+    def _set_groups(self, edit: JSONObject) -> JSONObject:
         """Replaces the saved body groups, the ones that last while empty."""
-        groups = edit.get("groups")
-        _check_groups(groups)
-        self.groups = list(groups)
-        return {"groups": self.groups}
+        self.groups = _check_groups(edit.get("groups"))
+        return {"groups": [*self.groups]}
 
-    def _set_appearances(self, edit: dict) -> dict:
+    def _set_appearances(self, edit: JSONObject) -> JSONObject:
         """Replaces the face colours with `edit["appearances"]`.
 
         Each is [{"color": "#rrggbb", "select": <selector>}], applied in order over the
         body colours, later ones winning.
         """
-        appearances = edit.get("appearances")
-        _check_appearances(appearances)
+        appearances = _check_appearances(edit.get("appearances"))
         self.appearances = copy.deepcopy(appearances)
         return {"count": len(appearances)}
 
-    def _check_references(self, feature: dict, available: list[dict]) -> None:
+    def _check_references(self, feature: JSONObject, available: list[JSONObject]) -> None:
         """A feature may only reference features that come before it.
 
         Replay walks the list once and looks each reference up in what it has
         already built, so a forward reference is a `KeyError` deep inside an
         op. Caught here it names both features instead.
         """
-        earlier = {item.get("id") for item in available}
+        earlier = {
+            feature_id for item in available if isinstance(feature_id := item.get("id"), str)
+        }
         for referenced in _referenced_ids(feature):
             if referenced not in earlier:
                 raise DocumentError(
@@ -996,7 +1187,7 @@ class Document:
                 )
 
     def _check_order(self) -> None:
-        seen: set = set()
+        seen: set[str] = set()
         for feature in self.features:
             for referenced in _referenced_ids(feature):
                 if referenced not in seen:
@@ -1004,7 +1195,14 @@ class Document:
                         f"feature {feature.get('id')!r} references {referenced!r}, "
                         "which does not come before it"
                     )
-            seen.add(feature.get("id"))
+            feature_id = feature.get("id")
+            if isinstance(feature_id, str):
+                seen.add(feature_id)
+
+
+def json_text(value: JSON) -> str:
+    """The document's own JSON layout: two-space indent, keys in insertion order."""
+    return json.dumps(value, indent=2)
 
 
 # The fields an op uses to name another feature. One list rather than a
@@ -1025,20 +1223,20 @@ def _nested_references(path: Path) -> list[Path]:
     if path.suffix != ".sprocket" or not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text())
+        data = parse_json(path.read_text())
     except (OSError, ValueError):
         return []
     features = data.get("features") if isinstance(data, dict) else None
     return [
-        (path.parent / feature["file"]).resolve()
-        for feature in features or []
+        (path.parent / file).resolve()
+        for feature in (features if isinstance(features, list) else [])
         if isinstance(feature, dict)
         and feature.get("type") == "reference"
-        and isinstance(feature.get("file"), str)
+        and isinstance(file := feature.get("file"), str)
     ]
 
 
-def reference_digest(path: Path, seen: frozenset = frozenset()) -> str | None:
+def reference_digest(path: Path, seen: frozenset[Path] | None = None) -> str | None:
     """SHA-256 of a referenced file and, for a .sprocket, of everything it references in turn.
 
     It goes in the BREP cache key, so an edit two references deep rebuilds this document too.
@@ -1046,13 +1244,14 @@ def reference_digest(path: Path, seen: frozenset = frozenset()) -> str | None:
     if not path.is_file():
         return None
     digest = hashlib.sha256(path.read_bytes())
+    seen = seen or frozenset()
     if path not in seen:
         for nested in _nested_references(path):
             digest.update((reference_digest(nested, seen | {path}) or "missing").encode())
     return digest.hexdigest()
 
 
-def _check_appearances(appearances) -> None:
+def _check_appearances(appearances: JSON) -> list[JSONObject]:
     if not isinstance(appearances, list) or not all(
         isinstance(item, dict)
         and re.fullmatch(r"#[0-9a-fA-F]{6}", str(item.get("color", "")))
@@ -1064,11 +1263,12 @@ def _check_appearances(appearances) -> None:
             "'appearances' must be a list of "
             '{"color": "#rrggbb", "select": <selector>, "material": <optional preset>}'
         )
-    for item in appearances:
-        if "material" in item and item["material"] not in PRESETS:
-            raise DocumentError(
-                f"unknown material {item['material']!r} (known: {', '.join(PRESETS)})"
-            )
+    checked = json_objects(appearances, "'appearances'")
+    for item in checked:
+        material = item.get("material")
+        if "material" in item and (not isinstance(material, str) or material not in PRESETS):
+            raise DocumentError(f"unknown material {material!r} (known: {', '.join(PRESETS)})")
+    return checked
 
 
 # The body settings `set_body` changes as a logged edit. A group names the
@@ -1077,7 +1277,7 @@ def _check_appearances(appearances) -> None:
 BODY_EDIT_FIELDS = ("name", "color", "material", "group")
 
 
-def _check_body_settings(settings) -> None:
+def _check_body_settings(settings: JSON) -> JSONObject:
     if not isinstance(settings, dict):
         raise DocumentError("body settings must be a JSON object")
     unknown = set(settings) - {"name", "color", "visible", "ghost", "material", "group"}
@@ -1086,87 +1286,126 @@ def _check_body_settings(settings) -> None:
             f"unknown body settings {sorted(unknown)} (known: name, color, visible, "
             "ghost, material, group)"
         )
-    if "material" in settings and settings["material"] not in PRESETS:
-        raise DocumentError(
-            f"unknown material {settings['material']!r} (known: {', '.join(PRESETS)})"
-        )
+    material = settings.get("material")
+    if "material" in settings and (not isinstance(material, str) or material not in PRESETS):
+        raise DocumentError(f"unknown material {material!r} (known: {', '.join(PRESETS)})")
     if "name" in settings and not (isinstance(settings["name"], str) and settings["name"]):
         raise DocumentError("a body name must be a non-empty string")
     if "group" in settings:
-        _check_group_path(settings["group"])
+        _ = _check_group_path(settings["group"])
     if "color" in settings and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(settings["color"])):
         raise DocumentError(f"a body color must be #rrggbb, not {settings['color']!r}")
     for name in ("visible", "ghost"):
         if name in settings and not isinstance(settings[name], bool):
             raise DocumentError(f"a body's {name} must be true or false")
+    return settings
 
 
-def _check_group_path(group) -> None:
+def _check_group_path(group: JSON) -> str:
     """A group is "Name" or "Parent/Name": non-empty parts joined by "/"."""
     if not isinstance(group, str) or not all(part.strip() for part in group.split("/")):
         raise DocumentError(
             f"a body group must be a name, or names joined by '/' such as 'Arm/Upper', "
             f"not {group!r}"
         )
+    return group
 
 
-def _check_groups(groups) -> None:
+def _check_groups(groups: JSON) -> list[str]:
     if not isinstance(groups, list):
         raise DocumentError("'groups' must be a list of group names")
-    for group in groups:
-        _check_group_path(group)
-    if len(set(groups)) != len(groups):
+    names = [_check_group_path(group) for group in groups]
+    if len(set(names)) != len(names):
         raise DocumentError("'groups' names a group twice")
+    return names
 
 
-def _referenced_ids(feature: dict) -> list[str]:
-    referenced = [
-        feature[field] for field in REFERENCE_FIELDS if isinstance(feature.get(field), str)
-    ]
+def _named(value: JSON, keys: tuple[str, ...]) -> list[str]:
+    """The string values of `keys` in `value`, when it is an object."""
+    if not isinstance(value, dict):
+        return []
+    return [item for key in keys if isinstance(item := value.get(key), str)]
+
+
+def _referenced_ids(feature: JSONObject) -> list[str]:
+    referenced = _named(feature, REFERENCE_FIELDS)
     # A sketch on a face names the feature that holds the face.
     plane = feature.get("plane")
-    if isinstance(plane, dict) and isinstance(plane.get("feature"), str):
-        referenced.append(plane["feature"])
+    referenced.extend(_named(plane, ("feature",)))
     # A plane, an axis or a pattern direction may name a construct feature, or the
     # body an axis is found on.
-    named = [plane, feature.get("axis"), (feature.get("circular") or {}).get("axis")]
-    named += [(feature.get(key) or {}).get("direction") for key in ("linear", "linear2")]
+    circular = feature.get("circular")
+    named: list[JSON] = [
+        plane,
+        feature.get("axis"),
+        circular.get("axis") if isinstance(circular, dict) else None,
+    ]
+    for key in ("linear", "linear2"):
+        linear = feature.get(key)
+        named.append(linear.get("direction") if isinstance(linear, dict) else None)
     for item in named:
-        if isinstance(item, dict):
-            referenced.extend(
-                item[key] for key in ("construct", "base") if isinstance(item.get(key), str)
-            )
+        referenced.extend(_named(item, ("construct", "base")))
     # A projected reference names the sketch or body it was projected from.
-    for entity in feature.get("entities") or []:
+    entities = feature.get("entities")
+    for entity in entities if isinstance(entities, list) else []:
         source = entity.get("reference") if isinstance(entity, dict) else None
-        if isinstance(source, dict):
-            referenced.extend(
-                source[key] for key in ("sketch", "feature") if isinstance(source.get(key), str)
-            )
+        referenced.extend(_named(source, ("sketch", "feature")))
     # A sweep path and picked regions name their sketches one level down.
-    path = feature.get("path")
-    if isinstance(path, dict) and isinstance(path.get("sketch"), str):
-        referenced.append(path["sketch"])
-    for profile in feature.get("profiles") or []:
-        if isinstance(profile, dict) and isinstance(profile.get("sketch"), str):
-            referenced.append(profile["sketch"])
+    referenced.extend(_named(feature.get("path"), ("sketch",)))
+    profiles = feature.get("profiles")
+    for profile in profiles if isinstance(profiles, list) else []:
+        referenced.extend(_named(profile, ("sketch",)))
     # A loft names its sections as a list of ids.
+    sections = feature.get("sections")
     referenced.extend(
-        section for section in feature.get("sections") or [] if isinstance(section, str)
+        section
+        for section in (sections if isinstance(sections, list) else [])
+        if isinstance(section, str)
     )
     return referenced
 
 
-def _same_numbers(a, b) -> bool:
+def _same_numbers(a: JSON, b: JSON) -> bool:
     """Whether two JSON values are equal, numbers to within what a solver leaves over."""
     if isinstance(a, dict) and isinstance(b, dict):
         return a.keys() == b.keys() and all(_same_numbers(a[key], b[key]) for key in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_same_numbers(x, y) for x, y in zip(a, b, strict=False))
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
-        return abs(a - b) < 1e-9
+        return len(a) == len(b) and all(_same_numbers(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, int | float) and isinstance(b, int | float) and not isinstance(a, bool):
+        return abs(a - b) < SAME_NUMBER
     return a == b
 
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _solver() -> Callable[[SolverSketch], SolveResult] | None:
+    """The sketch solver, or None when the `solver` extra is not installed."""
+    try:
+        from sprocket_engine.solver import solve  # noqa: PLC0415 -- planegcs is an optional extra and slow to load
+    except ImportError:
+        return None
+    return solve
+
+
+# Documents being read right now, so a document that includes itself fails
+# with a message instead of recursing until the stack runs out.
+_loading: set[Path] = set()
+
+
+def _build_reference(path: Path) -> Compound:
+    """Build a referenced .sprocket file into the one shape it makes."""
+    if path in _loading:
+        raise ValueError(f"reference cycle: {path.name} includes itself")
+    _loading.add(path)
+    try:
+        part = replay(Document.load(path).for_replay())
+    finally:
+        _loading.discard(path)
+    if part is None or not part.solids():
+        raise ValueError(f"referenced document {path.name} builds no solid")
+    return part
+
+
+set_document_loader(_build_reference)

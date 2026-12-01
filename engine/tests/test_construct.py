@@ -1,19 +1,20 @@
 """Construct features: a plane, an axis and a point that later features name."""
 
 import math
+from pathlib import Path
 
 import pytest
-from conftest import running
+from conftest import Client, Payload, running
 
 from sprocket_engine.document import Document, DocumentError
-from sprocket_engine.replay import build_shape, replay
-from sprocket_engine.rpc import Client
+from sprocket_engine.replay import build_shape, failed_feature, replay
+from sprocket_engine.selectors import SelectorError
 
-BOX = [
+BOX: Payload = [
     {"id": "bs", "type": "sketch", "plane": "XY", "rect": {"width": 40, "height": 30}},
     {"id": "box", "type": "extrude", "profile": "bs", "distance": 10},
 ]
-PEG = [
+PEG: Payload = [
     {
         "id": "ps",
         "type": "sketch",
@@ -22,25 +23,26 @@ PEG = [
     },
     {"id": "peg", "type": "extrude", "profile": "ps", "distance": 2},
 ]
-YZ_AT_X30 = {"id": "wall", "type": "plane", "plane": "YZ", "offset": 30}
+YZ_AT_X30: Payload = {"id": "wall", "type": "plane", "plane": "YZ", "offset": 30}
 
 
 def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_construct_features_make_no_body_and_a_document_of_them_is_empty():
+def test_construct_features_make_no_body_and_a_document_of_them_is_empty() -> None:
     shape, failed, ctx = build_shape(
         [YZ_AT_X30, {"id": "p", "type": "point", "at": [1, 2, 3]}], 2, None
     )
     assert shape is None
     assert failed is None
     shape, ctx = build([*BOX, YZ_AT_X30, {"id": "z", "type": "axis", "axis": "Z"}])
-    assert [body["id"] for body in ctx.bodies] == ["box"]
+    assert shape is not None
+    assert [body.id for body in ctx.bodies] == ["box"]
     assert shape.volume == pytest.approx(12000)
 
 
-def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves():
+def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves() -> None:
     sketch = {
         "id": "s",
         "type": "sketch",
@@ -69,7 +71,7 @@ def test_a_sketch_on_a_plane_feature_sits_on_it_and_follows_when_it_moves():
     assert pytest.approx(12) == ctx.results["cut"].bounding_box().min.X
 
 
-def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature():
+def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature() -> None:
     top = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
@@ -100,7 +102,7 @@ def test_a_plane_feature_can_start_from_a_face_or_another_plane_feature():
     assert pytest.approx((16, 17)) == (box.min.Z, box.max.Z)
 
 
-def test_mirror_across_a_plane_feature():
+def test_mirror_across_a_plane_feature() -> None:
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -113,7 +115,7 @@ def test_mirror_across_a_plane_feature():
     assert pytest.approx((4, 56)) == (box.min.X, box.max.X)
 
 
-def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it():
+def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it() -> None:
     hole_sketch = {
         "id": "hs",
         "type": "sketch",
@@ -152,13 +154,13 @@ def test_an_axis_follows_a_cylindrical_face_and_a_pattern_turns_about_it():
     result = ctx.results["ring"]
     assert len(result.solids()) == 4
     assert result.volume == pytest.approx(4 * math.pi * 1 * 8)
-    # The ring is about the post's axis at x = 10, so the pins sit 10 mm from it:
-    # x = 20, 10, 0 and 10.
+    # The ring is about the post's axis at x 10, so the pins sit 10 mm from it,
+    # at x 20, 10, 0 and 10.
     xs = sorted(round(solid.center().X, 3) for solid in result.solids())
     assert xs == pytest.approx([0, 10, 10, 20])
 
 
-def test_a_construct_axis_is_a_pattern_direction():
+def test_a_construct_axis_is_a_pattern_direction() -> None:
     row = {
         "id": "row",
         "type": "pattern",
@@ -184,7 +186,7 @@ def test_a_construct_axis_is_a_pattern_direction():
     assert pytest.approx(6) == ctx.results["row"].bounding_box().max.Y
 
 
-def test_an_axis_that_does_not_resolve_fails_that_feature_by_name():
+def test_an_axis_that_does_not_resolve_fails_that_feature_by_name() -> None:
     bad = {
         "id": "a",
         "type": "axis",
@@ -199,9 +201,11 @@ def test_an_axis_that_does_not_resolve_fails_that_feature_by_name():
             },
         },
     }
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(SelectorError) as caught:
         build([*BOX, bad])
-    assert caught.value.feature_id == "a"
+    failed = failed_feature(caught.value)
+    assert failed is not None
+    assert failed.feature_id == "a"
     curved = {
         "id": "c",
         "type": "axis",
@@ -211,7 +215,7 @@ def test_an_axis_that_does_not_resolve_fails_that_feature_by_name():
         build([*BOX, curved])
 
 
-def test_a_construct_feature_a_later_one_names_cannot_be_deleted():
+def test_a_construct_feature_a_later_one_names_cannot_be_deleted() -> None:
     mirror = {
         "id": "m",
         "type": "mirror",
@@ -235,10 +239,10 @@ def test_a_construct_feature_a_later_one_names_cannot_be_deleted():
         document.apply_edits([{"op": "delete", "id": "box"}], None, "test")
 
 
-def test_the_viewer_files_describe_each_construct_feature():
+def test_the_viewer_files_describe_each_construct_feature() -> None:
     from sprocket_engine.viewer_files import features_summary
 
-    features = [
+    features: Payload = [
         *BOX,
         YZ_AT_X30,
         {
@@ -265,38 +269,42 @@ def test_the_viewer_files_describe_each_construct_feature():
     assert entries["p"]["construct"] == {"kind": "point", "at": [1, 2, 3]}
 
 
-def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path):
-    with running({"features": [], "rollback_index": 0}, tmp_path) as daemon:
-        with Client(daemon.socket_path) as client:
-            result = client.call(
+def test_preview_says_where_a_construct_feature_lands_even_with_no_part(tmp_path: Path) -> None:
+    with (
+        running({"features": [], "rollback_index": 0}, tmp_path) as daemon,
+        Client(daemon.socket_path) as client,
+    ):
+        result = client.call(
+            "preview_feature",
+            feature={"id": "w", "type": "plane", "plane": "XY", "offset": 7},
+        )
+        assert result["would_build"]
+        assert result["construct"]["origin"] == [0, 0, 7]
+        with pytest.raises(Exception, match="nope"):
+            client.call(
                 "preview_feature",
-                feature={"id": "w", "type": "plane", "plane": "XY", "offset": 7},
+                feature={"id": "a", "type": "axis", "axis": {"construct": "nope"}},
             )
-            assert result["would_build"]
-            assert result["construct"]["origin"] == [0, 0, 7]
-            with pytest.raises(Exception, match="nope"):
-                client.call(
-                    "preview_feature",
-                    feature={"id": "a", "type": "axis", "axis": {"construct": "nope"}},
-                )
-    with running({"features": BOX, "rollback_index": 2}, tmp_path) as daemon:
-        with Client(daemon.socket_path) as client:
-            flat = {
-                "id": "a",
-                "type": "axis",
-                "axis": {
-                    "base": "box",
-                    "face": {"select": [{"op": "faces"}, {"op": "first"}]},
-                },
-            }
-            broken = client.call("preview_feature", feature=flat)
-            assert not broken["would_build"]
-            assert "cylindrical" in broken["reason"]
+    with (
+        running({"features": BOX, "rollback_index": 2}, tmp_path) as daemon,
+        Client(daemon.socket_path) as client,
+    ):
+        flat: Payload = {
+            "id": "a",
+            "type": "axis",
+            "axis": {
+                "base": "box",
+                "face": {"select": [{"op": "faces"}, {"op": "first"}]},
+            },
+        }
+        broken = client.call("preview_feature", feature=flat)
+        assert not broken["would_build"]
+        assert "cylindrical" in broken["reason"]
 
 
 def test_pick_axis_names_a_cylindrical_face_and_a_circular_edge_by_the_body_they_are_on(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     post = [
         {
             "id": "hs",
@@ -306,24 +314,26 @@ def test_pick_axis_names_a_cylindrical_face_and_a_circular_edge_by_the_body_they
         },
         {"id": "post", "type": "extrude", "profile": "hs", "distance": 8},
     ]
-    with running({"features": BOX + post, "rollback_index": 4}, tmp_path) as daemon:
-        with Client(daemon.socket_path) as client:
-            geometry = client.call("describe_geometry")
-            round_face = next(
-                face["handle"] for face in geometry["faces"] if face["kind"] == "CYLINDER"
-            )
-            axis = client.call("pick_axis", handle=round_face)
-            assert axis["axis"]["base"] == "post"
-            assert "face" in axis["axis"]
-            assert axis["resolved"]["origin"][:2] == pytest.approx([10, 0])
-            assert abs(axis["resolved"]["direction"][2]) == pytest.approx(1)
-            circle = next(edge["handle"] for edge in geometry["edges"] if edge["kind"] == "CIRCLE")
-            around = client.call("pick_axis", handle=circle)
-            assert around["axis"]["base"] == "post"
-            assert "edge" in around["axis"]
-            assert around["resolved"]["origin"][:2] == pytest.approx([10, 0])
-            line = next(edge["handle"] for edge in geometry["edges"] if edge["kind"] == "LINE")
-            assert client.call("pick_axis", handle=line)["resolved"]["direction"] is not None
-            flat = next(face["handle"] for face in geometry["faces"] if face["kind"] == "PLANE")
-            with pytest.raises(Exception, match="no axis"):
-                client.call("pick_axis", handle=flat)
+    with (
+        running({"features": BOX + post, "rollback_index": 4}, tmp_path) as daemon,
+        Client(daemon.socket_path) as client,
+    ):
+        geometry = client.call("describe_geometry")
+        round_face = next(
+            face["handle"] for face in geometry["faces"] if face["kind"] == "CYLINDER"
+        )
+        axis = client.call("pick_axis", handle=round_face)
+        assert axis["axis"]["base"] == "post"
+        assert "face" in axis["axis"]
+        assert axis["resolved"]["origin"][:2] == pytest.approx([10, 0])
+        assert abs(axis["resolved"]["direction"][2]) == pytest.approx(1)
+        circle = next(edge["handle"] for edge in geometry["edges"] if edge["kind"] == "CIRCLE")
+        around = client.call("pick_axis", handle=circle)
+        assert around["axis"]["base"] == "post"
+        assert "edge" in around["axis"]
+        assert around["resolved"]["origin"][:2] == pytest.approx([10, 0])
+        line = next(edge["handle"] for edge in geometry["edges"] if edge["kind"] == "LINE")
+        assert client.call("pick_axis", handle=line)["resolved"]["direction"] is not None
+        flat = next(face["handle"] for face in geometry["faces"] if face["kind"] == "PLANE")
+        with pytest.raises(Exception, match="no axis"):
+            client.call("pick_axis", handle=flat)

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import Payload
 
 from sprocket_engine.mesh import export_mesh
 from sprocket_engine.replay import replay
@@ -26,7 +27,7 @@ from sprocket_engine.replay import replay
 # pinned counts below then fail for a reason that has nothing to do with the
 # code. It happened: the counts were first written from an edited copy, so CI
 # read the committed file and failed while every local run passed.
-BOX_DOCUMENT = {
+BOX_DOCUMENT: Payload = {
     "schema_version": 1,
     "units": {"length": "mm"},
     "features": [
@@ -61,14 +62,14 @@ def read_mesh(path: Path) -> tuple[dict, dict]:
 
 
 @pytest.fixture(scope="module")
-def box_mesh(tmp_path_factory):
+def box_mesh(tmp_path_factory: pytest.TempPathFactory):
     part = replay(BOX_DOCUMENT)
     path = tmp_path_factory.mktemp("mesh") / "part.mesh"
     header = export_mesh(part, path)
     return part, header, read_mesh(path)
 
 
-def test_counts_in_the_header_match_what_the_buffers_hold(box_mesh):
+def test_counts_in_the_header_match_what_the_buffers_hold(box_mesh) -> None:
     _part, written_header, (header, buffers) = box_mesh
 
     assert header == written_header, "export_mesh returned a header the file does not contain"
@@ -83,7 +84,7 @@ def test_counts_in_the_header_match_what_the_buffers_hold(box_mesh):
     assert len(buffers["segments_per_edge"]) == counts["edges"]
 
 
-def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh):
+def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh) -> None:
     """The face triangle ranges tile the index buffer exactly.
 
     Face identity is a triangle range, so the ranges have to tile the index buffer exactly: no
@@ -112,7 +113,7 @@ def test_every_face_owns_a_disjoint_run_of_triangles(box_mesh):
     assert previous_max == header["counts"]["vertices"] - 1
 
 
-def test_edges_are_ready_to_draw_as_line_segments(box_mesh):
+def test_edges_are_ready_to_draw_as_line_segments(box_mesh) -> None:
     """The edge buffer is point pairs, and `segments_per_edge` names them.
 
     The viewer draws edges with LineSegments, which consumes the buffer as consecutive point
@@ -126,7 +127,7 @@ def test_edges_are_ready_to_draw_as_line_segments(box_mesh):
     assert len(buffers["edges"]) % 6 == 0
 
 
-def test_box_topology_is_pinned(box_mesh):
+def test_box_topology_is_pinned(box_mesh) -> None:
     """A guard on OCCT, not on this code.
 
     Tessellation output is stable within an OCP version and reorders across upgrades
@@ -144,7 +145,7 @@ def test_box_topology_is_pinned(box_mesh):
     }
 
 
-def test_normals_come_from_the_brep_rather_than_the_triangles(box_mesh):
+def test_normals_come_from_the_brep_rather_than_the_triangles(box_mesh) -> None:
     """The normals are OCCT's own surface normals.
 
     The STL path had to call computeVertexNormals(), which averages triangle normals and so
@@ -163,7 +164,7 @@ def test_normals_come_from_the_brep_rather_than_the_triangles(box_mesh):
     assert np.allclose(face_normals, face_normals[0], atol=1e-5), "face 0 of a box should be planar"
 
 
-def test_a_faces_triangulation_is_index_shared_and_its_boundary_closes(box_mesh):
+def test_a_faces_triangulation_is_index_shared_and_its_boundary_closes(box_mesh) -> None:
     """A face's triangles share their nodes, so its boundary can be found.
 
     The viewer builds a push/pull preview wall around a picked face, which needs that face's
@@ -210,7 +211,7 @@ def test_a_faces_triangulation_is_index_shared_and_its_boundary_closes(box_mesh)
     assert faces_sharing_an_interior_edge == len(part.faces()), "a face split its interior edges"
 
 
-def test_node_normals_agree_with_the_triangle_winding(box_mesh):
+def test_node_normals_agree_with_the_triangle_winding(box_mesh) -> None:
     """The viewer takes a picked face's extrude axis from its node normal.
 
     It used to compute that axis from the hit triangle's winding instead, so the two
@@ -241,7 +242,7 @@ def test_node_normals_agree_with_the_triangle_winding(box_mesh):
 
 
 @pytest.mark.parametrize("name", ["sphere", "cone"])
-def test_a_pole_or_apex_does_not_shift_the_edge_runs(tmp_path, name):
+def test_a_pole_or_apex_does_not_shift_the_edge_runs(tmp_path: Path, name) -> None:
     """Zero-length edges do not break the edge runs.
 
     A sphere's pole and a cone's apex are zero-length edges. build123d hides them from
@@ -254,7 +255,7 @@ def test_a_pole_or_apex_does_not_shift_the_edge_runs(tmp_path, name):
     """
     from build123d import Solid
 
-    shape = Solid.make_sphere(10) if name == "sphere" else Solid.make_cone(5, 0, 10)
+    shape: Payload = Solid.make_sphere(10) if name == "sphere" else Solid.make_cone(5, 0, 10)
     path = tmp_path / "part.mesh"
     export_mesh(shape, path)
     _header, buffers = read_mesh(path)
@@ -272,7 +273,7 @@ def test_a_pole_or_apex_does_not_shift_the_edge_runs(tmp_path, name):
         start += run
 
 
-def test_a_tessellation_hit_writes_the_same_bytes(tmp_path):
+def test_a_tessellation_hit_writes_the_same_bytes(tmp_path: Path) -> None:
     """The second export of an unchanged shape comes from memory and must match."""
     from sprocket_engine.mesh import _tessellated
 

@@ -1,10 +1,14 @@
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from sprocket_engine.replay import replay
 from sprocket_engine.selectors import SelectorError
+
+if TYPE_CHECKING:
+    from conftest import Payload
 
 RECT_EXTRUDE = json.loads(
     (Path(__file__).parent / "golden" / "rect_extrude" / "document.json").read_text()
@@ -31,27 +35,30 @@ def _with_push(distance, point=(0, 0, 10), normal=(0, 0, 1)):
     return document
 
 
-def test_push_pull_adds_material_on_the_picked_face(tmp_path: Path):
+def test_push_pull_adds_material_on_the_picked_face(tmp_path: Path) -> None:
     part = replay(_with_push(5), cache_dir=tmp_path / "cache")
+    assert part is not None
     assert part.volume == pytest.approx(8000 + 40 * 20 * 5, rel=1e-6)
 
 
-def test_push_pull_picks_the_face_nearest_the_click_point(tmp_path: Path):
+def test_push_pull_picks_the_face_nearest_the_click_point(tmp_path: Path) -> None:
     # click near a corner of the top face, not its centre - nearest_to must
     # still land on the top face, not one of the four side faces.
     part = replay(_with_push(5, point=(19, 9, 10)), cache_dir=tmp_path / "cache")
+    assert part is not None
     assert part.volume == pytest.approx(8000 + 40 * 20 * 5, rel=1e-6)
 
 
-def test_push_pull_cuts_material_when_pushed_inward(tmp_path: Path):
+def test_push_pull_cuts_material_when_pushed_inward(tmp_path: Path) -> None:
     part = replay(_with_push(-3), cache_dir=tmp_path / "cache")
+    assert part is not None
     assert part.volume == pytest.approx(8000 - 40 * 20 * 3, rel=1e-6)
 
 
-def test_push_pull_off_a_bare_sketch_extrudes_instead_of_fusing(tmp_path: Path):
+def test_push_pull_off_a_bare_sketch_extrudes_instead_of_fusing(tmp_path: Path) -> None:
     # base is a flat sketch here, not a solid yet, so there's nothing to
     # fuse/cut against - this used to raise "Null TopoDS_Shape object".
-    document = {
+    document: Payload = {
         "schema_version": 1,
         "units": {"length": "mm"},
         "features": [
@@ -77,10 +84,11 @@ def test_push_pull_off_a_bare_sketch_extrudes_instead_of_fusing(tmp_path: Path):
         ],
     }
     part = replay(document, cache_dir=tmp_path / "cache")
+    assert part is not None
     assert part.volume == pytest.approx(40 * 20 * 10, rel=1e-6)
 
 
-def test_push_pull_rejects_a_selector_matching_more_than_one_face(tmp_path: Path):
+def test_push_pull_rejects_a_selector_matching_more_than_one_face(tmp_path: Path) -> None:
     document = json.loads(json.dumps(RECT_EXTRUDE))
     document["features"].append(
         {

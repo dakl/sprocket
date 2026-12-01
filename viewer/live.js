@@ -7,17 +7,22 @@
   /// `info` carries `author` ("viewer", "agent:<name>", "file") and `changes`
   /// ([{action, feature_id}]). The person's own edits and view changes, which
   /// have no author, get no cue: they already know.
+  /**
+   * @param {{ author?: string | null, changes?: { action: string, feature_id?: string, file?: string }[] } | null | undefined} info
+   * @param {string} [ownAuthor]
+   */
   function changeCue(info, ownAuthor) {
     if (!info?.author || info.author === (ownAuthor || "viewer")) {
       return null;
     }
     const changes = info.changes || [];
     const reference = changes.find((change) => change.action === "reference_changed");
-    const text = reference
-      ? `Rebuilt: ${reference.file || reference.feature_id} changed`
-      : info.author === "file"
-        ? "Reloaded from disk"
-        : `Updated by ${info.author}`;
+    let text = `Updated by ${info.author}`;
+    if (reference) {
+      text = `Rebuilt: ${reference.file || reference.feature_id} changed`;
+    } else if (info.author === "file") {
+      text = "Reloaded from disk";
+    }
     const featureIds = changes.map((change) => change.feature_id).filter(Boolean);
     return { text, featureIds: Array.from(new Set(featureIds)) };
   }
@@ -25,10 +30,15 @@
   /// The face and edge index to select from the daemon's selection view, or
   /// null when it does not belong to the part on screen. The viewer selects one
   /// face and one edge at most, so it takes the first of each.
+  /**
+   * @param {{ stale?: boolean, revision?: number, handles?: string[], sketches?: string[] } | null | undefined} view
+   * @param {number | null} loadedRevision
+   */
   function selectionToApply(view, loadedRevision) {
     if (!view || view.stale || view.revision !== loadedRevision) {
       return null;
     }
+    /** @param {string} kind */
     const first = (kind) => {
       const handle = (view.handles || []).find((item) => item[0] === kind);
       return handle === undefined ? null : Number(handle.slice(1));
@@ -42,4 +52,4 @@
   } else {
     root.ViewerLive = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

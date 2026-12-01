@@ -1,8 +1,9 @@
 import Foundation
 
-/// The recovery files each document's daemon writes while it has unsaved
-/// edits (`--recovery`), named `<pid>-<token>.json`. A clean close or quit
-/// deletes them, so one whose process is gone was left by a crash.
+/// The recovery files each document's daemon writes while it has unsaved edits (`--recovery`),
+/// named `<pid>-<token>.json`.
+///
+/// A clean close or quit deletes them, so one whose process is gone was left by a crash.
 enum Recovery {
     /// Files in `directory` whose process is no longer alive.
     static func orphans(in directory: URL, isAlive: (Int32) -> Bool = EngineDaemon.isAlive) -> [URL]
@@ -24,10 +25,11 @@ enum Recovery {
             .map { URL(fileURLWithPath: $0) }
     }
 
-    /// Where restored edits should open: the named file they belong to, or nil
-    /// for a new untitled document. An untitled document's file under
-    /// `untitledDir` was only a holding place, and a file that is gone cannot
-    /// be reopened.
+    /// Where restored edits should open: the named file they belong to, or nil for a new untitled
+    /// document.
+    ///
+    /// An untitled document's file under `untitledDir` was only a holding place, and a file that is
+    /// gone cannot be reopened.
     static func restoreTarget(for file: URL, untitledDir: URL) -> URL? {
         guard let path = documentPath(in: file), !isHoldingFile(path, untitledDir: untitledDir),
             FileManager.default.fileExists(atPath: path.path)

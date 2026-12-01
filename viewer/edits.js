@@ -1,3 +1,6 @@
+const EDITS_NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+const EDITS_PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 // Turns what the viewer does into document edits: the one place these rules live.
 //
 // The viewer speaks in gestures ("extrude this face", "drag this sketch
@@ -25,10 +28,54 @@
     "new_document",
   ];
 
+  /**
+   * One document edit for the daemon's apply_edit: {op, ...that op's fields}.
+   * set_body passes on the fields the gesture gave.
+   * @typedef {{ op: "insert", feature: Feature }
+   *   | { op: "update", id: string, feature: Feature }
+   *   | { op: "delete", id: string }
+   *   | { op: "set_parameter", name: string, value: number | string | null }
+   *   | { op: "set_body", id: string, [field: string]: unknown }
+   *   | { op: "set_rollback", index: number }
+   *   | { op: "set_groups", groups: string[] }} Edit
+   * @typedef {{ features: Feature[], rollbackIndex: number }} DocState
+   * @typedef {{ sketch: string, bounded_by?: unknown, inside?: unknown }} Profile
+   *
+   * A gesture as the app or the page sends it. Each rule still checks the
+   * fields it needs: the sender is another process.
+   * @typedef {{ type: "set_parameter", name: string, value?: number | string | null }} SetParameter
+   * @typedef {{ type: "set_body", id: string, name?: string, color?: string | null, material?: string | null, group?: string | null }} SetBody
+   * @typedef {{ id: string, group?: string | null }} BodyGroup
+   * @typedef {{ type: "rename_group", from: string, to: string, bodies: BodyGroup[], groups: string[] }} RenameGroup
+   * @typedef {{ type: "new_group", path: string, groups: string[], ids?: string[] }} NewGroup
+   * @typedef {{ type: "delete_group", path: string, bodies: BodyGroup[], groups: string[] }} DeleteGroup
+   * @typedef {{ type: "move_to_group", ids: string[], group: string | null }} MoveToGroup
+   * @typedef {{ type: "set_rollback", index: number }} SetRollback
+   * @typedef {{ type: "extrude_face", distance: number | string, face?: unknown, point?: Vec3, normal?: Vec3 }} ExtrudeFace
+   * @typedef {{ type: "add_sketch", plane: unknown, entities?: Entity[], constraints?: Constraint[], polygon?: Uv[] }} AddSketch
+   * @typedef {{ type: "extrude_sketch", distance: number | string, profile?: string, profiles?: Profile[] }} ExtrudeSketch
+   * @typedef {{ type: "add_feature", feature: NewFeature }} AddFeature
+   * @typedef {{ type: "update_sketch", id: string, polygon: Uv[] }} UpdateSketch
+   * @typedef {{ type: "update_sketch_entities", id: string, entities: Entity[], constraints?: Constraint[] }} UpdateSketchEntities
+   * @typedef {{ type: "update_feature", id: string, feature: Feature }} UpdateFeature
+   * @typedef {{ type: "new_document" }} NewDocument
+   * @typedef {SetParameter | SetBody | SetRollback | ExtrudeFace | AddSketch | ExtrudeSketch
+   *   | AddFeature | UpdateSketch | UpdateSketchEntities | UpdateFeature | NewDocument
+   *   | RenameGroup | NewGroup | DeleteGroup | MoveToGroup} Gesture
+   */
+
+  /**
+   * @param {string} message
+   * @returns {never}
+   */
   function fail(message) {
     throw new Error(message);
   }
 
+  /**
+   * @param {{ type: string }} message
+   * @param {...string} keys
+   */
   function require_(message, ...keys) {
     const missing = keys.filter((key) => !(key in message));
     if (missing.length > 0) {
@@ -37,6 +84,7 @@
   }
 
   /// A group path with each part trimmed: " Arm / Upper " is "Arm/Upper".
+  /** @param {unknown} text */
   function groupPath(text) {
     const parts = typeof text === "string" ? text.split("/").map((part) => part.trim()) : [];
     if (parts.length === 0 || parts.some((part) => !part)) {
@@ -46,24 +94,34 @@
   }
 
   /// Whether `group` is `path` or inside it.
+  /**
+   * @param {unknown} group
+   * @param {string} path
+   */
   function isUnder(group, path) {
     return typeof group === "string" && (group === path || group.startsWith(`${path}/`));
   }
 
+  /** @param {string[]} list */
   function unique(list) {
     return [...new Set(list)];
   }
 
+  /**
+   * @param {string[]} a
+   * @param {string[]} b
+   */
   function sameList(a, b) {
     return a.length === b.length && a.every((item, index) => item === b[index]);
   }
 
   /// `f<n>`, counting on from the features that remain, skipping any id in use.
+  /** @param {Feature[]} kept */
   function newId(kept) {
     const used = new Set(kept.map((feature) => feature.id));
     let number = kept.length + 1;
     while (used.has(`f${number}`)) {
-      number++;
+      number += 1;
     }
     return `f${number}`;
   }
@@ -71,12 +129,13 @@
   /// Building on top of a rolled-back part discards what was rolled back: replay
   /// only ever runs a prefix, so a hidden tail cannot sit in front of a live
   /// feature. Deleting from the end keeps every delete free of dependants.
+  /** @param {DocState} state */
   function dropRolledBackTail(state) {
     const kept = state.features.slice(0, state.rollbackIndex);
     const deletes = state.features
       .slice(kept.length)
       .reverse()
-      .map((feature) => ({ op: "delete", id: feature.id }));
+      .map((feature) => ({ op: /** @type {const} */ ("delete"), id: feature.id }));
     return { deletes, kept };
   }
 
@@ -86,20 +145,17 @@
   // A plane, an axis and a point build no solid either.
   const NOT_SOLIDS = ["sketch", "plane", "axis", "point"];
 
+  /** @param {Feature[]} features */
   function lastSolidId(features) {
-    for (let index = features.length - 1; index >= 0; index--) {
-      if (!NOT_SOLIDS.includes(features[index].type)) {
-        return features[index].id;
-      }
-    }
-    return null;
+    return features.findLast((feature) => !NOT_SOLIDS.includes(feature.type))?.id ?? null;
   }
 
-  const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+  const NUMBER = EDITS_NUMBER;
 
   /// What a parameter box holds, as the document stores it: a number, or an
   /// "=expression" over the other parameters. A bare expression such as
   /// "width * 2" is taken as one, so the "=" is optional to type.
+  /** @param {unknown} text */
   function parameterValue(text) {
     const trimmed = String(text).trim();
     if (!trimmed || trimmed === "=") {
@@ -111,12 +167,13 @@
     return trimmed.startsWith("=") ? trimmed : `=${trimmed}`;
   }
 
+  /** @type {{ [K in Gesture["type"]]: (state: DocState, message: Extract<Gesture, { type: K }>) => Edit[] }} */
   const RULES = {
     /// Sets a named parameter, or removes it when `value` is null. `value` is
     /// what was typed: a number, or an expression with or without its "=".
-    set_parameter(state, message) {
+    set_parameter(_state, message) {
       require_(message, "name");
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(message.name)) {
+      if (!EDITS_PARAMETER_NAME.test(message.name)) {
         fail(
           "a parameter name is letters, digits and underscores, and does not start with a digit",
         );
@@ -136,10 +193,11 @@
 
     /// Names, colours, finishes or groups one body. Only the fields given change. Showing and
     /// hiding is view state, sent as the daemon's set_visibility instead.
-    set_body(state, message) {
+    set_body(_state, message) {
       require_(message, "id");
+      /** @type {Extract<Edit, { op: "set_body" }>} */
       const edit = { op: "set_body", id: message.id };
-      for (const name of ["name", "color", "material", "group"]) {
+      for (const name of /** @type {const} */ (["name", "color", "material", "group"])) {
         if (name in message) {
           edit[name] = message[name];
         }
@@ -157,13 +215,18 @@
 
     /// Renames the group `from` to the path `to`, its subgroups with it.
     /// Renaming onto an existing group merges the two.
-    rename_group(state, message) {
+    rename_group(_state, message) {
       require_(message, "from", "to", "bodies", "groups");
       const to = groupPath(message.to);
-      const moved = (group) => (isUnder(group, message.from) ? to + group.slice(message.from.length) : group);
-      const edits = message.bodies
-        .filter((body) => isUnder(body.group, message.from))
-        .map((body) => ({ op: "set_body", id: body.id, group: moved(body.group) }));
+      /** @param {string} group */
+      const moved = (group) =>
+        isUnder(group, message.from) ? to + group.slice(message.from.length) : group;
+      /** @type {Edit[]} */
+      const edits = message.bodies.flatMap(({ id, group }) =>
+        typeof group === "string" && isUnder(group, message.from)
+          ? [{ op: "set_body", id, group: moved(group) }]
+          : [],
+      );
       const groups = unique(message.groups.map(moved));
       if (!sameList(groups, message.groups)) {
         edits.push({ op: "set_groups", groups });
@@ -176,11 +239,13 @@
 
     /// Makes the group `path`, saved so it lasts while empty, and moves the
     /// bodies `ids` (perhaps none) into it.
-    new_group(state, message) {
+    new_group(_state, message) {
       require_(message, "path", "groups");
       const path = groupPath(message.path);
-      /** @type {object[]} */
-      const edits = message.groups.includes(path) ? [] : [{ op: "set_groups", groups: [...message.groups, path] }];
+      /** @type {Edit[]} */
+      const edits = message.groups.includes(path)
+        ? []
+        : [{ op: "set_groups", groups: [...message.groups, path] }];
       for (const id of message.ids || []) {
         edits.push({ op: "set_body", id, group: path });
       }
@@ -193,9 +258,12 @@
     /// Deletes the group `path` and its subgroups. Their bodies move up into
     /// the group above, or out of any group. The group above is saved, so it
     /// does not vanish when this was all it held.
-    delete_group(state, message) {
+    delete_group(_state, message) {
       require_(message, "path", "bodies", "groups");
-      const parent = message.path.includes("/") ? message.path.slice(0, message.path.lastIndexOf("/")) : null;
+      const parent = message.path.includes("/")
+        ? message.path.slice(0, message.path.lastIndexOf("/"))
+        : null;
+      /** @type {Edit[]} */
       const edits = message.bodies
         .filter((body) => isUnder(body.group, message.path))
         .map((body) => ({ op: "set_body", id: body.id, group: parent }));
@@ -212,9 +280,9 @@
     /// Moves bodies into a group, a new one or an existing one, or out of any
     /// group with `group: null`: what a drop in the tree does. One set_body per
     /// body, sent as one batch, so a drop is one undo step.
-    move_to_group(state, message) {
+    move_to_group(_state, message) {
       require_(message, "ids", "group");
-      if (!Array.isArray(message.ids) || !message.ids.length) {
+      if (!(Array.isArray(message.ids) && message.ids.length > 0)) {
         fail("move_to_group needs the ids of the bodies to move");
       }
       const group = message.group === null ? null : groupPath(message.group);
@@ -239,13 +307,14 @@
         require_(message, "point", "normal");
       }
       const { deletes, kept } = dropRolledBackTail(state);
-      if (kept.length === 0) {
-        fail("there is no part to push or pull yet");
+      const last = kept.at(-1);
+      if (!last) {
+        return fail("there is no part to push or pull yet");
       }
       const feature = {
         id: newId(kept),
         type: "extrude_face",
-        base: kept.at(-1).id,
+        base: last.id,
         face: message.face || {
           from: "part",
           select: [
@@ -284,10 +353,11 @@
         ? message.profiles.map((profile) => profile.sketch)
         : [message.profile];
       for (const id of named) {
-        if (!kept.some((feature) => feature.id === id && feature.type === "sketch")) {
+        if (!kept.some((other) => other.id === id && other.type === "sketch")) {
           fail(`unknown sketch id '${id}'`);
         }
       }
+      /** @type {Feature} */
       const feature = { id: newId(kept), type: "extrude", distance: message.distance };
       if (message.profiles) {
         feature.profiles = message.profiles;
@@ -347,7 +417,7 @@
       ];
     },
 
-    update_feature(state, message) {
+    update_feature(_state, message) {
       require_(message, "id", "feature");
       return [{ op: "update", id: message.id, feature: message.feature }];
     },
@@ -356,7 +426,7 @@
       const deletes = state.features
         .slice()
         .reverse()
-        .map((feature) => ({ op: "delete", id: feature.id }));
+        .map((feature) => ({ op: /** @type {const} */ ("delete"), id: feature.id }));
       return [...deletes, { op: "set_rollback", index: 0 }];
     },
   };
@@ -364,11 +434,22 @@
   /// The edits for one gesture. `state` is {features, rollbackIndex}: the
   /// document as the viewer last loaded it. Throws an Error with the reason
   /// when the gesture makes no sense against that state.
+  /**
+   * @param {DocState} state
+   * @param {{ type: string, [field: string]: unknown }} message
+   * @returns {Edit[]}
+   */
   function editsFor(state, message) {
     if (!GESTURES.includes(message.type)) {
       fail(`unknown viewer command '${message.type}'`);
     }
-    return RULES[message.type](state, message);
+    // The message comes from another process, so it is read as the gesture its
+    // type names and each rule checks the fields it needs. TypeScript cannot
+    // pair a rule with its gesture through the lookup, so the rule is read as
+    // one that takes any gesture.
+    const gesture = /** @type {Gesture} */ (message);
+    const rule = /** @type {(state: DocState, message: Gesture) => Edit[]} */ (RULES[gesture.type]);
+    return rule(state, gesture);
   }
 
   const api = { editsFor, GESTURES, parameterValue };
@@ -377,4 +458,4 @@
   } else {
     root.ViewerEdits = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

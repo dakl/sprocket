@@ -29,7 +29,7 @@ const ready = (page, check) =>
     (source) => {
       const tool = globalThis.__tcad.modifying;
       // biome-ignore lint/security/noGlobalEval: the check is test code passed as text
-      return tool?.ok && tool.feature && (0, eval)(source)(tool.feature);
+      return tool?.ok && tool.feature && globalThis.eval(source)(tool.feature);
     },
     check.toString(),
     SLOW,

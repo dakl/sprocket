@@ -1,11 +1,12 @@
 import math
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.ops.sketch import sketch_entities
 from sprocket_engine.replay import replay
 
-BOARD = [
+BOARD: Payload = [
     {
         "id": "bs",
         "type": "sketch",
@@ -22,7 +23,7 @@ BOARD = [
     },
     {"id": "pin", "type": "extrude", "profile": "ps", "distance": 2},
 ]
-GRID = {
+GRID: Payload = {
     "linear": {"direction": [1, 0, 0], "count": 5, "spacing": 3},
     "linear2": {"direction": [0, 1, 0], "count": 2, "spacing": 4},
 }
@@ -32,8 +33,9 @@ def build(*features):
     return replay({"features": BOARD + list(features)})
 
 
-def test_a_grid_of_pins_joins_the_board():
+def test_a_grid_of_pins_joins_the_board() -> None:
     part = build({"id": "pp", "type": "pattern", "tool": "pin", "base": "board", **GRID})
+    assert part is not None
     assert part.volume == pytest.approx(300 + 10 * 2)
     assert len(part.solids()) == 1
     box = part.bounding_box()
@@ -44,8 +46,8 @@ def test_a_grid_of_pins_joins_the_board():
     assert len(part.faces()) == 6 + 10 * 5  # the board, then 4 walls and a top per pin
 
 
-def test_cut_mode_drills_the_copies_out():
-    tall = {
+def test_cut_mode_drills_the_copies_out() -> None:
+    tall: Payload = {
         "id": "pin",
         "type": "extrude",
         "profile": "ps",
@@ -67,10 +69,11 @@ def test_cut_mode_drills_the_copies_out():
             ]
         }
     )
+    assert part is not None
     assert part.volume == pytest.approx(300 - 10)
 
 
-def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies():
+def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies() -> None:
     _, ctx = replay(
         {
             "features": [
@@ -86,7 +89,7 @@ def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies():
         return_context=True,
     )
     # The pin body ends in the pattern, which is a body of its own beside the board.
-    assert [body["id"] for body in ctx.bodies] == ["board", "pp"]
+    assert [body.id for body in ctx.bodies] == ["board", "pp"]
     part = ctx.results["pp"]
     assert part.volume == pytest.approx(4 * 2)
     assert len(part.solids()) == 4
@@ -94,7 +97,7 @@ def test_a_circular_pattern_with_no_base_is_a_new_body_of_copies():
     assert pytest.approx((0, 0), abs=1e-9) == (centre.X, centre.Y)
 
 
-SQUARE = [
+SQUARE: Payload = [
     {"id": "e1", "kind": "line", "p0": [0, 0], "p1": [2, 0]},
     {"id": "e2", "kind": "line", "p0": [2, 0], "p1": [2, 2]},
     {"id": "e3", "kind": "line", "p0": [2, 2], "p1": [0, 2]},
@@ -102,8 +105,8 @@ SQUARE = [
 ]
 
 
-def test_a_sketch_pattern_copies_entities_before_regions_are_found():
-    sketch = {
+def test_a_sketch_pattern_copies_entities_before_regions_are_found() -> None:
+    sketch: Payload = {
         "id": "s",
         "type": "sketch",
         "plane": "XY",
@@ -123,6 +126,7 @@ def test_a_sketch_pattern_copies_entities_before_regions_are_found():
             ]
         }
     )
+    assert whole is not None
     assert whole.volume == pytest.approx(3 * 4)
     one = replay(
         {
@@ -137,18 +141,19 @@ def test_a_sketch_pattern_copies_entities_before_regions_are_found():
             ]
         }
     )
+    assert one is not None
     assert pytest.approx(10) == one.bounding_box().min.X
 
 
-def test_a_circular_sketch_pattern_turns_copies_about_the_centre():
-    sketch = {
+def test_a_circular_sketch_pattern_turns_copies_about_the_centre() -> None:
+    sketch: Payload = {
         "id": "s",
         "type": "sketch",
         "plane": "XY",
         "entities": [{"id": "c", "kind": "circle", "c": [5, 0], "r": 1}],
         "patterns": [{"entities": ["c"], "circular": {"center": [0, 0], "count": 6}}],
     }
-    centres = [entity["c"] for entity in sketch_entities(sketch)]
+    centres = [entity.get("c") for entity in sketch_entities(sketch)]
     assert len(centres) == 6
     assert centres[3] == pytest.approx([-5, 0], abs=1e-9)
     part = replay(
@@ -159,11 +164,12 @@ def test_a_circular_sketch_pattern_turns_copies_about_the_centre():
             ]
         }
     )
+    assert part is not None
     assert part.volume == pytest.approx(6 * math.pi)
 
 
-def test_a_sketch_pattern_must_name_real_entities():
-    sketch = {
+def test_a_sketch_pattern_must_name_real_entities() -> None:
+    sketch: Payload = {
         "id": "s",
         "type": "sketch",
         "plane": "XY",

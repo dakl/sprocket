@@ -3,13 +3,14 @@
 import math
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
 from sprocket_engine.ops.thread import open_ends, thread_geometry
 from sprocket_engine.replay import replay
 from sprocket_engine.viewer_files import features_summary
 
-HOLE_FACE = {
+HOLE_FACE: Payload = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-2, -2, 1, 2, 2, 3]}],
     "expected_count": 1,
 }
@@ -48,7 +49,7 @@ def shaft(radius, length=8):
     ]
 
 
-SHAFT_FACE = {
+SHAFT_FACE: Payload = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-3, -3, 1, 3, 3, 7]}],
     "expected_count": 1,
 }
@@ -58,8 +59,8 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_a_hole_gets_an_internal_thread_along_its_axis():
-    thread = {
+def test_a_hole_gets_an_internal_thread_along_its_axis() -> None:
+    thread: Payload = {
         "id": "t",
         "type": "thread",
         "base": "tap",
@@ -76,8 +77,8 @@ def test_a_hole_gets_an_internal_thread_along_its_axis():
     assert geometry["start"][:2] == pytest.approx([0, 0])
 
 
-def test_a_shaft_gets_an_external_thread_and_a_fine_pitch_is_kept():
-    thread = {
+def test_a_shaft_gets_an_external_thread_and_a_fine_pitch_is_kept() -> None:
+    thread: Payload = {
         "id": "t",
         "type": "thread",
         "base": "shaft",
@@ -94,7 +95,7 @@ def test_a_shaft_gets_an_external_thread_and_a_fine_pitch_is_kept():
     )
 
 
-def test_a_face_the_wrong_size_is_refused_with_the_range():
+def test_a_face_the_wrong_size_is_refused_with_the_range() -> None:
     thread = {
         "id": "t",
         "type": "thread",
@@ -104,12 +105,12 @@ def test_a_face_the_wrong_size_is_refused_with_the_range():
     }
     with pytest.raises(
         ValueError,
-        match="a M4 hole is 3.125 to 4.05 mm across, and this face is 2.5 mm",
+        match=r"a M4 hole is 3\.125 to 4\.05 mm across, and this face is 2\.5 mm",
     ):
         build([*plate_with_hole(1.25), thread])
 
 
-def test_a_flat_face_is_refused():
+def test_a_flat_face_is_refused() -> None:
     top = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "Z", "end": "max"}],
         "expected_count": 1,
@@ -129,8 +130,8 @@ def test_a_flat_face_is_refused():
         )
 
 
-def test_the_viewer_gets_the_thread_to_draw():
-    features = [
+def test_the_viewer_gets_the_thread_to_draw() -> None:
+    features: Payload = [
         *plate_with_hole(1.25),
         {
             "id": "t",
@@ -142,12 +143,14 @@ def test_the_viewer_gets_the_thread_to_draw():
     ]
     document = Document(features)
     _, ctx = replay(document.for_replay(), return_context=True)
-    entry = next(item for item in features_summary(document, None, ctx) if item["id"] == "t")
+    entry: Payload = next(
+        item for item in features_summary(document, None, ctx) if item["id"] == "t"
+    )
     assert entry["thread"]["designation"] == "M3"
     assert entry["thread"]["internal"] is True
 
 
-def test_a_modeled_internal_thread_fills_between_the_tap_hole_and_the_nominal():
+def test_a_modeled_internal_thread_fills_between_the_tap_hole_and_the_nominal() -> None:
     pytest.importorskip("bd_warehouse")
     thread = {
         "id": "t",
@@ -158,6 +161,7 @@ def test_a_modeled_internal_thread_fills_between_the_tap_hole_and_the_nominal():
         "modeled": True,
     }
     part, _ = build([*plate_with_hole(1.25), thread])
+    assert part is not None
     assert part.is_valid
     assert len(part.solids()) == 1
     nominal_hole = 400 - math.pi * 1.5**2 * 4
@@ -165,7 +169,7 @@ def test_a_modeled_internal_thread_fills_between_the_tap_hole_and_the_nominal():
     assert nominal_hole < part.volume < tap_hole
 
 
-def test_a_modeled_external_thread_lies_between_the_core_and_the_shaft():
+def test_a_modeled_external_thread_lies_between_the_core_and_the_shaft() -> None:
     pytest.importorskip("bd_warehouse")
     thread = {
         "id": "t",
@@ -176,6 +180,7 @@ def test_a_modeled_external_thread_lies_between_the_core_and_the_shaft():
         "modeled": True,
     }
     part, _ = build([*shaft(2), thread])
+    assert part is not None
     assert part.is_valid
     assert len(part.solids()) == 1
     minor_radius = 2 - 0.6134 * 0.7
@@ -183,11 +188,19 @@ def test_a_modeled_external_thread_lies_between_the_core_and_the_shaft():
 
 
 def test_a_partial_thread_starts_after_the_offset_and_from_end_flips_it() -> None:
-    base = {"id": "t", "type": "thread", "base": "shaft", "face": SHAFT_FACE, "designation": "M4"}
+    base: Payload = {
+        "id": "t",
+        "type": "thread",
+        "base": "shaft",
+        "face": SHAFT_FACE,
+        "designation": "M4",
+    }
     _, ctx = build([*shaft(2), base])
     whole = thread_geometry(base, ctx)
-    part = thread_geometry({**base, "length": 3, "offset": 1}, ctx)
-    flipped = thread_geometry({**base, "length": 3, "offset": 1, "from_end": True}, ctx)
+    partial: Payload = {**base, "length": 3, "offset": 1}
+    from_end: Payload = {**partial, "from_end": True}
+    part = thread_geometry(partial, ctx)
+    flipped = thread_geometry(from_end, ctx)
     assert part["length"] == pytest.approx(3)
     assert part["direction"] == pytest.approx(whole["direction"])
     assert part["start"] == pytest.approx(
@@ -215,7 +228,7 @@ def test_a_thread_longer_than_its_face_is_refused() -> None:
 
 
 def test_the_hand_reaches_the_viewer() -> None:
-    thread = {
+    thread: Payload = {
         "id": "t",
         "type": "thread",
         "base": "shaft",
@@ -248,7 +261,7 @@ def block_with_hole(radius: float, height: float = 12, side: float = 18) -> list
     ]
 
 
-BLOCK_HOLE_FACE = {
+BLOCK_HOLE_FACE: Payload = {
     "select": [{"op": "faces"}, {"op": "within", "box": [-4, -4, 1, 4, 4, 11]}],
     "expected_count": 1,
 }
@@ -270,6 +283,7 @@ def m6_teeth(extra: dict | None = None) -> tuple[float, float]:
         **(extra or {}),
     }
     part, _ = build([*block_with_hole(2.5), thread])
+    assert part is not None
     assert part.is_valid
     assert len(part.solids()) == 1
     plain = 18 * 18 * 12 - math.pi * 3**2 * 12
@@ -304,7 +318,9 @@ def test_clearance_thins_a_modeled_shaft_thread() -> None:
     pytest.importorskip("bd_warehouse")
     base = {"id": "t", "type": "thread", "base": "shaft", "face": SHAFT_FACE, "designation": "M4"}
     nominal, _ = build([*shaft(2), {**base, "modeled": True}])
+    assert nominal is not None
     thin, _ = build([*shaft(2), {**base, "modeled": True, "clearance": 0.3}])
+    assert thin is not None
     assert thin.is_valid
     assert thin.volume < nominal.volume - 1
 
@@ -322,6 +338,7 @@ def test_a_partial_chamfered_shaft_thread_leaves_the_shank_whole() -> None:
         "ends": "chamfer",
     }
     part, _ = build([*shaft(2), thread])
+    assert part is not None
     assert part.is_valid
     assert len(part.solids()) == 1
     shank = math.pi * 2**2 * 4
@@ -329,11 +346,17 @@ def test_a_partial_chamfered_shaft_thread_leaves_the_shank_whole() -> None:
 
 
 def test_a_partial_shaft_thread_opens_only_at_the_free_end() -> None:
-    base = {"id": "t", "type": "thread", "base": "shaft", "face": SHAFT_FACE, "designation": "M4"}
+    base: Payload = {
+        "id": "t",
+        "type": "thread",
+        "base": "shaft",
+        "face": SHAFT_FACE,
+        "designation": "M4",
+    }
     _, ctx = build([*shaft(2), base])
     shaft_part = ctx.results["shaft"]
     assert open_ends(shaft_part, thread_geometry(base, ctx)) == (True, True)
-    partial = {**base, "length": 4}
+    partial: Payload = {**base, "length": 4}
     assert open_ends(shaft_part, thread_geometry(partial, ctx)) == (True, False)
 
 
@@ -349,7 +372,9 @@ def chamfer_cut(length: float | None) -> float:
         **({} if length is None else {"length": length}),
     }
     square, _ = build([*shaft(2), {**base, "ends": "square"}])
+    assert square is not None
     chamfer, _ = build([*shaft(2), {**base, "ends": "chamfer"}])
+    assert chamfer is not None
     assert chamfer.is_valid
     return square.volume - chamfer.volume
 
@@ -374,5 +399,5 @@ def test_a_thread_too_short_to_chamfer_is_refused() -> None:
         "length": 0.4,
         "ends": "chamfer",
     }
-    with pytest.raises(ValueError, match="too short to chamfer; it needs more than 0.44 mm"):
+    with pytest.raises(ValueError, match=r"too short to chamfer; it needs more than 0\.44 mm"):
         build([*shaft(2), thread])

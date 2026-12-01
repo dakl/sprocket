@@ -143,7 +143,8 @@ def swift_end(lines, start):
     """The line where the braces opened at or after `start` close again."""
     depth, opened = 0, False
     for number, line in enumerate(lines[start - 1:], start):
-        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line.split("//")[0])
+        # Strings go first: a URL's "://" inside one is not a comment.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line).split("//")[0]
         for char in code:
             depth += {"{": 1, "}": -1}.get(char, 0)
             opened = opened or char == "{"

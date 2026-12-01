@@ -1,14 +1,24 @@
-from build123d import Align, Box, Cone, Cylinder, Pos, Sphere, Torus
+"""The primitive op: a box, cylinder, cone, sphere or torus on a sketch plane."""
 
-from .extrude import combine
-from .registry import register
-from .sketch import PLANE_SCHEMA, POINT2, resolve_plane
+from typing import Literal
 
-LENGTH = {"type": "number", "exclusiveMinimum": 0, "description": "mm"}
+from build123d import Align, Box, Compound, Cone, Cylinder, Part, Pos, Sphere, Torus
+
+from sprocket_engine.context import Context
+from sprocket_engine.model import JSONObject, PrimitiveFeature, PrimitiveShape
+from sprocket_engine.ops.extrude import combine
+from sprocket_engine.ops.registry import register
+from sprocket_engine.ops.sketch import PLANE_SCHEMA, POINT2, resolve_plane
+
+type Size = Literal[
+    "width", "depth", "height", "radius", "top_radius", "major_radius", "minor_radius"
+]
+
+LENGTH: JSONObject = {"type": "number", "exclusiveMinimum": 0, "description": "mm"}
 ON_PLANE = (Align.CENTER, Align.CENTER, Align.MIN)
 
 # The sizes each shape needs, and the ones it may take.
-SIZES = {
+SIZES: dict[PrimitiveShape, tuple[tuple[Size, ...], tuple[Size, ...]]] = {
     "box": (("width", "depth", "height"), ()),
     "cylinder": (("radius", "height"), ()),
     "cone": (("radius", "height"), ("top_radius",)),
@@ -16,7 +26,7 @@ SIZES = {
     "torus": (("major_radius", "minor_radius"), ()),
 }
 
-SCHEMA = {
+SCHEMA: JSONObject = {
     "type": "object",
     "description": (
         "A solid of a standard shape on a sketch plane, centred at `at` ([u, v] on "
@@ -31,7 +41,7 @@ SCHEMA = {
     "properties": {
         "id": {"type": "string"},
         "type": {"const": "primitive"},
-        "shape": {"enum": list(SIZES)},
+        "shape": {"enum": [*SIZES]},
         "plane": {**PLANE_SCHEMA, "description": "any sketch plane form, default XY"},
         "at": {**POINT2, "description": "[u, v] mm on the plane, default [0, 0]"},
         "width": LENGTH,
@@ -60,33 +70,47 @@ SCHEMA = {
 }
 
 
-def solid_of(feature: dict):
+def _size(feature: PrimitiveFeature, name: Size) -> float:
+    sizes: dict[str, float] = {
+        key: value for key, value in feature.items() if isinstance(value, int | float)
+    }
+    value = sizes.get(name)
+    if value is None:
+        raise ValueError(f"a {feature['shape']} needs {name}")
+    return value
+
+
+def solid_of(feature: PrimitiveFeature) -> Part:
+    """The shape in its own frame: standing on z = 0, or centred there."""
     shape = feature["shape"]
     required, _ = SIZES[shape]
     missing = [name for name in required if name not in feature]
     if missing:
         raise ValueError(f"a {shape} needs {', '.join(missing)}")
     if shape == "box":
-        return Box(feature["width"], feature["depth"], feature["height"], align=ON_PLANE)
+        width, depth = _size(feature, "width"), _size(feature, "depth")
+        return Box(width, depth, _size(feature, "height"), align=ON_PLANE)
     if shape == "cylinder":
-        return Cylinder(feature["radius"], feature["height"], align=ON_PLANE)
+        return Cylinder(_size(feature, "radius"), _size(feature, "height"), align=ON_PLANE)
     if shape == "cone":
         return Cone(
-            feature["radius"],
+            _size(feature, "radius"),
             feature.get("top_radius", 0),
-            feature["height"],
+            _size(feature, "height"),
             align=ON_PLANE,
         )
     if shape == "sphere":
-        return Sphere(feature["radius"])
-    if feature["minor_radius"] >= feature["major_radius"]:
+        return Sphere(_size(feature, "radius"))
+    major, minor = _size(feature, "major_radius"), _size(feature, "minor_radius")
+    if minor >= major:
         raise ValueError("a torus's minor_radius must be smaller than its major_radius")
-    return Torus(feature["major_radius"], feature["minor_radius"])
+    return Torus(major, minor)
 
 
 @register("primitive", SCHEMA)
-def apply(feature: dict, ctx):
+def apply(feature: PrimitiveFeature, ctx: Context) -> Compound:
+    """Place the shape on its plane, and combine it with the base."""
     plane = resolve_plane(feature.get("plane", "XY"), ctx)
-    u, v = feature.get("at", [0, 0])
-    tool = plane.location * Pos(u, v, 0) * solid_of(feature)
+    at = feature.get("at", [0, 0])
+    tool = plane.location * Pos(at[0], at[1], 0) * solid_of(feature)
     return combine(feature, tool, ctx)

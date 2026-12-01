@@ -4,6 +4,12 @@ require("../vendor/planegcs.js");
 const model = require("../sketch-model.js");
 const tools = require("../sketch-tools.js");
 const { solve } = require("../sketch-solver.js");
+const { must } = require("./support.js");
+
+const BIGGER_THAN_THE_RADIUS = /bigger than the radius/;
+const LOCKED = /locked/;
+const NOTHING_IN_THE_WAY = /Nothing in the way/;
+const TWO_CROSSINGS = /two crossings/;
 
 let gcs;
 test.before(async () => {
@@ -98,11 +104,11 @@ test("trim turns a circle crossed twice into the arc that is left", () => {
   solved(cut.sketch);
   // One crossing is not enough to cut a circle.
   const single = line(model.addCircle(model.emptySketch(), [0, 0], 10).sketch, [0, 0], [20, 0]);
-  assert.throws(() => tools.trimEntity(single, "e1", [0, 10]), /two crossings/);
+  assert.throws(() => tools.trimEntity(single, "e1", [0, 10]), TWO_CROSSINGS);
 });
 
 test("trim shortens an arc and splits it in the middle", () => {
-  let sketch = model.addArc(model.emptySketch(), [10, 0], [-10, 0], [0, 10]).sketch; // the upper half circle
+  let { sketch } = must(model.addArc(model.emptySketch(), [10, 0], [-10, 0], [0, 10])); // the upper half circle
   sketch = line(sketch, [-5, -1], [-5, 20]);
   sketch = line(sketch, [5, -1], [5, 20]);
   const middle = tools.trimEntity(sketch, "e1", [0, 10]);
@@ -137,8 +143,8 @@ test("trim shortens an arc and splits it in the middle", () => {
 
 test("trim refuses a projected reference", () => {
   const sketch = line(model.emptySketch(), [0, 0], [10, 0]);
-  sketch.entities[0].reference = { sketch: "f1", entity: "e1" };
-  assert.throws(() => tools.trimEntity(sketch, "e1", [5, 0]), /locked/);
+  must(sketch.entities[0]).reference = { sketch: "f1", entity: "e1" };
+  assert.throws(() => tools.trimEntity(sketch, "e1", [5, 0]), LOCKED);
 });
 
 test("extend runs a line on to the first shape in its way, and drops the joint at that end", () => {
@@ -161,16 +167,14 @@ test("extend runs a line on to the first shape in its way, and drops the joint a
   );
   solved(longer.sketch);
   // The other end looks the other way, where nothing is.
-  assert.throws(() => tools.extendEntity(sketch, "e1", [1, 0]), /Nothing in the way/);
+  assert.throws(() => tools.extendEntity(sketch, "e1", [1, 0]), NOTHING_IN_THE_WAY);
 });
 
 test("extend runs an arc along its circle to a line, not back into itself", () => {
-  let sketch = model.addArc(
-    model.emptySketch(),
-    [10, 0],
-    [0, 10],
-    [Math.SQRT1_2 * 10, Math.SQRT1_2 * 10],
-  ).sketch; // a quarter circle
+  // A quarter circle.
+  let { sketch } = must(
+    model.addArc(model.emptySketch(), [10, 0], [0, 10], [Math.SQRT1_2 * 10, Math.SQRT1_2 * 10]),
+  );
   sketch = line(sketch, [-20, 5], [20, 5]); // crosses the circle at x = +-8.66
   const longer = tools.extendEntity(sketch, "e1", [0, 10]);
   const arc = byId(longer.sketch, "e1");
@@ -183,14 +187,14 @@ test("extend runs an arc along its circle to a line, not back into itself", () =
 });
 
 test("offset of a rectangle outward is a bigger rectangle that solves", () => {
-  const { sketch } = model.addRectangle(model.emptySketch(), [0, 0], [40, 20]);
+  const { sketch } = must(model.addRectangle(model.emptySketch(), [0, 0], [40, 20]));
   // Rectangle lines walk counter-clockwise, so the left of e1 (the bottom edge) is inside.
   const inside = tools.offsetChain(sketch, "e1", 3);
   assert.equal(inside.ids.length, 4);
-  const box = (result) => {
-    const points = result.ids.flatMap((id) => [
-      byId(result.sketch, id).p0,
-      byId(result.sketch, id).p1,
+  const box = (offset) => {
+    const points = offset.ids.flatMap((id) => [
+      byId(offset.sketch, id).p0,
+      byId(offset.sketch, id).p1,
     ]);
     return [
       Math.min(...points.map((p) => p[0])),
@@ -222,12 +226,12 @@ test("offset of a circle is a concentric circle with its own radius", () => {
   assert.equal(byId(outside.sketch, "e2").r, 12);
   const inside = tools.offsetChain(sketch, "e1", 4);
   assert.equal(byId(inside.sketch, "e2").r, 6);
-  assert.throws(() => tools.offsetChain(sketch, "e1", 11), /bigger than the radius/);
+  assert.throws(() => tools.offsetChain(sketch, "e1", 11), BIGGER_THAN_THE_RADIUS);
   solved(outside.sketch);
 });
 
 test("offset follows a rounded corner: lines meet an arc at a tangent", () => {
-  let { sketch } = model.addRectangle(model.emptySketch(), [0, 0], [40, 20]);
+  let { sketch } = must(model.addRectangle(model.emptySketch(), [0, 0], [40, 20]));
   // Round the corner at the end of e1 and the start of e2, whatever order the constraints name them.
   const corner = ["e1.p1", "e2.p0"].find((reference) =>
     sketch.constraints.some(
@@ -235,7 +239,7 @@ test("offset follows a rounded corner: lines meet an arc at a tangent", () => {
         constraint.kind === "coincident" && [constraint.a, constraint.b].includes(reference),
     ),
   );
-  sketch = solved(model.addFillet(sketch, corner, 5).sketch);
+  sketch = solved(model.addFillet(sketch, must(corner), 5).sketch);
   const outside = tools.offsetChain(sketch, "e1", -3);
   assert.equal(outside.ids.length, 5);
   const arc = outside.ids
@@ -244,7 +248,7 @@ test("offset follows a rounded corner: lines meet an arc at a tangent", () => {
   near(arc.r, 8);
   assert.equal(
     outside.sketch.constraints.filter(
-      (constraint) => constraint.kind === "tangent" && outside.ids.includes(constraint.a),
+      (constraint) => constraint.kind === "tangent" && outside.ids.includes(constraint.a ?? ""),
     ).length,
     2,
     "both joins of the arc stay smooth",

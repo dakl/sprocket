@@ -6,8 +6,10 @@ runs them.
 
 import json
 import math
+from pathlib import Path
 
 import pytest
+from conftest import Client, Payload
 
 pytest.importorskip("planegcs")
 
@@ -17,14 +19,14 @@ from solver_cases import rough_rectangle
 from sprocket_engine.document import Document, DocumentError
 from sprocket_engine.rpc import RpcError
 
-SKETCH = {"id": "s1", "type": "sketch", "plane": "XY", **rough_rectangle()}
-DOCUMENT = {"features": [SKETCH], "rollback_index": 1}
-LENGTH = {"kind": "distance", "a": "e1.p0", "b": "e1.p1", "value": 40}
+SKETCH: Payload = {"id": "s1", "type": "sketch", "plane": "XY", **rough_rectangle()}
+DOCUMENT: Payload = {"features": [SKETCH], "rollback_index": 1}
+LENGTH: Payload = {"kind": "distance", "a": "e1.p0", "b": "e1.p1", "value": 40}
 
 
 @pytest.fixture
-def sketch_client(tmp_path):
-    from sprocket_engine.rpc import Client
+def sketch_client(tmp_path: Path):
+    from conftest import Client
 
     with running(DOCUMENT, tmp_path) as daemon, Client(daemon.socket_path) as client:
         yield client
@@ -35,14 +37,17 @@ def length(sketch, entity_id):
     return math.dist(entity["p0"], entity["p1"])
 
 
-def test_constraints_without_ids_get_them_when_the_document_loads(tmp_path):
+def test_constraints_without_ids_get_them_when_the_document_loads(tmp_path: Path) -> None:
     path = tmp_path / "old.sprocket"
     path.write_text(json.dumps(DOCUMENT))
-    constraints = Document.load(path).features[0]["constraints"]
+    constraints: Payload = Document.load(path).features[0]["constraints"]
+    assert constraints is not None
     assert [constraint["id"] for constraint in constraints] == [f"c{n}" for n in range(1, 9)]
 
 
-def test_a_dimension_moves_the_geometry_and_takes_a_degree_of_freedom(sketch_client):
+def test_a_dimension_moves_the_geometry_and_takes_a_degree_of_freedom(
+    sketch_client: Client,
+) -> None:
     before = sketch_client.call(
         "add_constraint", feature="s1", constraint={"kind": "vertical", "e": "e2"}
     )
@@ -52,7 +57,9 @@ def test_a_dimension_moves_the_geometry_and_takes_a_degree_of_freedom(sketch_cli
     assert result["dof"] == before["dof"] - 1
 
 
-def test_an_edit_that_has_no_solution_is_refused_and_names_the_conflict(sketch_client):
+def test_an_edit_that_has_no_solution_is_refused_and_names_the_conflict(
+    sketch_client: Client,
+) -> None:
     sketch_client.call("add_constraint", feature="s1", constraint=LENGTH)
     revision = sketch_client.call("get_document")["revision"]
     with pytest.raises(RpcError) as caught:
@@ -62,7 +69,7 @@ def test_an_edit_that_has_no_solution_is_refused_and_names_the_conflict(sketch_c
     assert sketch_client.call("get_document")["revision"] == revision
 
 
-def test_updating_a_dimension_by_id_moves_the_geometry(sketch_client):
+def test_updating_a_dimension_by_id_moves_the_geometry(sketch_client: Client) -> None:
     added = sketch_client.call("add_constraint", feature="s1", constraint=LENGTH)
     result = sketch_client.call(
         "update_constraint",
@@ -73,7 +80,9 @@ def test_updating_a_dimension_by_id_moves_the_geometry(sketch_client):
     assert length(result["sketch"], "e1") == pytest.approx(25)
 
 
-def test_an_id_still_means_the_same_constraint_after_another_is_removed(sketch_client):
+def test_an_id_still_means_the_same_constraint_after_another_is_removed(
+    sketch_client: Client,
+) -> None:
     added = sketch_client.call("add_constraint", feature="s1", constraint=LENGTH)
     sketch_client.call("remove_constraint", feature="s1", constraint_id="c1")
     result = sketch_client.call(
@@ -85,7 +94,7 @@ def test_an_id_still_means_the_same_constraint_after_another_is_removed(sketch_c
     assert length(result["sketch"], "e1") == pytest.approx(25)
 
 
-def test_removing_a_constraint_frees_the_geometry(sketch_client):
+def test_removing_a_constraint_frees_the_geometry(sketch_client: Client) -> None:
     added = sketch_client.call("add_constraint", feature="s1", constraint=LENGTH)
     removed = sketch_client.call(
         "remove_constraint", feature="s1", constraint_id=added["constraint_id"]
@@ -97,7 +106,7 @@ def test_removing_a_constraint_frees_the_geometry(sketch_client):
     )
 
 
-def test_removing_an_entity_removes_the_constraints_that_mention_it(sketch_client):
+def test_removing_an_entity_removes_the_constraints_that_mention_it(sketch_client: Client) -> None:
     result = sketch_client.call("remove_entity", feature="s1", entity_id="e4")
     assert [entity["id"] for entity in result["sketch"]["entities"]] == [
         "e1",
@@ -107,14 +116,14 @@ def test_removing_an_entity_removes_the_constraints_that_mention_it(sketch_clien
     assert not any("e4" in str(constraint) for constraint in result["sketch"]["constraints"])
 
 
-def test_an_added_entity_is_numbered_after_the_highest(sketch_client):
+def test_an_added_entity_is_numbered_after_the_highest(sketch_client: Client) -> None:
     result = sketch_client.call(
         "add_entity", feature="s1", entity={"kind": "circle", "c": [10, 10], "r": 2}
     )
     assert result["entity_id"] == "e5"
 
 
-def test_moving_an_entity_keeps_what_the_constraints_hold(sketch_client):
+def test_moving_an_entity_keeps_what_the_constraints_hold(sketch_client: Client) -> None:
     result = sketch_client.call(
         "update_entity", feature="s1", entity_id="e1", changes={"p1": [38, 9]}
     )
@@ -122,7 +131,7 @@ def test_moving_an_entity_keeps_what_the_constraints_hold(sketch_client):
     assert first["p0"][1] == pytest.approx(first["p1"][1])
 
 
-def test_a_dimension_may_be_a_parameter_and_the_stored_constraint_keeps_the_expression():
+def test_a_dimension_may_be_a_parameter_and_the_stored_constraint_keeps_the_expression() -> None:
     document = Document([dict(SKETCH)], 1, {"width": 30})
     document.apply_edits(
         [
@@ -136,12 +145,13 @@ def test_a_dimension_may_be_a_parameter_and_the_stored_constraint_keeps_the_expr
         None,
         "test",
     )
-    stored = document.features[0]
+    stored: Payload = document.features[0]
+    assert stored is not None
     assert stored["constraints"][-1]["value"] == "=width"
     assert length(stored, "e1") == pytest.approx(30)
 
 
-def test_a_sketch_edit_on_something_else_is_refused():
+def test_a_sketch_edit_on_something_else_is_refused() -> None:
     document = Document(
         [
             {
@@ -168,7 +178,7 @@ def test_a_sketch_edit_on_something_else_is_refused():
         )
 
 
-def test_the_mcp_tools_reach_the_daemon(sketch_client):
+def test_the_mcp_tools_reach_the_daemon(sketch_client: Client) -> None:
     pytest.importorskip("mcp")
     from sprocket_engine.mcp_server import call, sketch_tools
 
@@ -176,12 +186,14 @@ def test_the_mcp_tools_reach_the_daemon(sketch_client):
         "sketch_add_constraint",
         "sketch_add_entity",
     }
-    result = call(sketch_client, "sketch_add_constraint", {"feature": "s1", "constraint": LENGTH})
+    result: Payload = call(
+        sketch_client, "sketch_add_constraint", {"feature": "s1", "constraint": LENGTH}
+    )
     assert "c9" in result[0].text
 
 
-def test_symmetric_puts_two_points_at_mirror_images_across_a_line(tmp_path):
-    from sprocket_engine.rpc import Client
+def test_symmetric_puts_two_points_at_mirror_images_across_a_line(tmp_path: Path) -> None:
+    from conftest import Client
 
     sketch = {
         "id": "s1",

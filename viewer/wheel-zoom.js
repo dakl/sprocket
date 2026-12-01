@@ -21,6 +21,7 @@
   // WheelEvent.deltaMode: DOM_DELTA_PIXEL, DOM_DELTA_LINE, DOM_DELTA_PAGE.
   const LINE_PIXELS = 16;
 
+  /** @param {unknown} value */
   function clampSensitivity(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) {
@@ -31,6 +32,11 @@
 
   /// deltaY in pixels, whatever unit the event used. `pageHeight` is the
   /// viewport height, for the rare page-mode event.
+  /**
+   * @param {number} deltaY
+   * @param {number} deltaMode
+   * @param {number} pageHeight
+   */
   function pixelDelta(deltaY, deltaMode, pageHeight) {
     if (deltaMode === 1) {
       return deltaY * LINE_PIXELS;
@@ -43,6 +49,12 @@
 
   /// The factor to multiply the camera's distance to its target by. Above 1
   /// zooms out (positive deltaY, as OrbitControls had it), below 1 zooms in.
+  /**
+   * @param {number} deltaY
+   * @param {number} deltaMode
+   * @param {number} pageHeight
+   * @param {unknown} sensitivity
+   */
   function distanceScale(deltaY, deltaMode, pageHeight, sensitivity) {
     const pixels = pixelDelta(deltaY, deltaMode, pageHeight);
     const clamped = Math.max(-MAX_PIXELS_PER_EVENT, Math.min(MAX_PIXELS_PER_EVENT, pixels));
@@ -64,4 +76,4 @@
   } else {
     root.WheelZoom = api;
   }
-})(typeof window === "undefined" ? globalThis : window);
+})(globalThis);

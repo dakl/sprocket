@@ -33,7 +33,7 @@ test("recent colours put the newest first with no repeats, six at most", () => {
     recent = pushRecent(recent, colour);
   }
   assert.deepEqual(recent, ["#111111", "#222222"]);
-  for (let k = 0; k < 10; k++) {
+  for (let k = 0; k < 10; k += 1) {
     recent = pushRecent(recent, `#00000${k}`);
   }
   assert.equal(recent.length, 6);

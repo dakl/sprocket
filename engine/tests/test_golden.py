@@ -17,6 +17,7 @@ them worth locking: see tests/golden/README.md.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from build123d import import_step
@@ -37,9 +38,12 @@ from golden_support import (
     write_stl,
 )
 
+if TYPE_CHECKING:
+    from conftest import Payload
+
 
 @pytest.fixture(scope="module")
-def parts(tmp_path_factory):
+def parts(tmp_path_factory: pytest.TempPathFactory):
     """One replay per case for all three layers.
 
     Replaying six documents three times over costs more than the tests do.
@@ -49,7 +53,7 @@ def parts(tmp_path_factory):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_fingerprint_matches_the_hand_computed_checks(case, parts):
+def test_fingerprint_matches_the_hand_computed_checks(case, parts) -> None:
     part = parts[case]
     expected = checks(case)
     bbox = part.bounding_box()
@@ -67,7 +71,7 @@ def test_fingerprint_matches_the_hand_computed_checks(case, parts):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_geometry_equals_the_expected_step(case, parts):
+def test_geometry_equals_the_expected_step(case, parts) -> None:
     """Symmetric difference, both ways round.
 
     A one-way cut passes when the result is a subset of what it should be: cutting a
@@ -90,7 +94,7 @@ def test_geometry_equals_the_expected_step(case, parts):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_exported_bytes_are_unchanged(case, parts, tmp_path):
+def test_exported_bytes_are_unchanged(case, parts, tmp_path: Path) -> None:
     """The brittle layer, and deliberately so.
 
     An OCCT or build123d upgrade will fail this while the two layers above still
@@ -128,7 +132,7 @@ def test_exported_bytes_are_unchanged(case, parts, tmp_path):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_every_case_ships_its_expected_files(case):
+def test_every_case_ships_its_expected_files(case) -> None:
     """Every golden case ships its expected files.
 
     A case whose expected.* files are missing would otherwise skip two whole layers by erroring
@@ -143,12 +147,14 @@ def test_every_case_ships_its_expected_files(case):
             f"{case} has no {name}, run make golden-update CASE={case}"
         )
 
-    assert set(capture_identity(case)) == set(engine_identity()), (
+    captured = capture_identity(case)
+    assert captured is not None
+    assert set(captured) == set(engine_identity()), (
         f"{case}'s {CAPTURE_STAMP} does not describe the same fields as engine_identity()"
     )
 
 
-def test_replay_is_deterministic(tmp_path: Path):
+def test_replay_is_deterministic(tmp_path: Path) -> None:
     """A cache hit gives the same answer as the miss that filled it.
 
     Two replays through one cache directory, so a cache hit has to give the same answer as the
@@ -156,13 +162,15 @@ def test_replay_is_deterministic(tmp_path: Path):
     """
     from sprocket_engine.replay import replay
 
-    doc = document("rect_extrude")
+    doc: Payload = document("rect_extrude")
     first = replay(doc, cache_dir=tmp_path / "cache")
+    assert first is not None
     second = replay(doc, cache_dir=tmp_path / "cache")
+    assert second is not None
     assert first.volume == pytest.approx(second.volume, rel=1e-9)
 
 
-def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path):
+def test_the_timestamp_scrub_is_narrow_enough_and_wide_enough(tmp_path: Path) -> None:
     """The byte layer above can pass by luck.
 
     Capture a case and run the suite in the same second and the raw STEP files

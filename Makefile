@@ -83,6 +83,7 @@ lint-viewer: node_modules e2e/node_modules
 	npx biome check || status=1; \
 	npx tsc -p viewer || status=1; \
 	npx tsc -p e2e || status=1; \
+	npx tsc -p viewer/test || status=1; \
 	exit $$status
 
 # Package.swift stays on Swift 5 so the app still builds; this checks it under 6.

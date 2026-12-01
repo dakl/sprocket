@@ -12,15 +12,16 @@ import json
 from pathlib import Path
 
 import anyio
+from conftest import Client, Payload
 from mcp import ClientSession, types
 from mcp.shared.memory import create_client_server_memory_streams
 
 from sprocket_engine.mcp_server import LazyClient, build_server
 from sprocket_engine.ops import REGISTRY
-from sprocket_engine.rpc import Client
+from sprocket_engine.rpc import Daemon
 
 
-def drive(daemon, work):
+def drive(daemon: Daemon, work):
     """Runs one async exchange against a server wired to this daemon.
 
     The suite is otherwise synchronous, and an async pytest plugin is a
@@ -40,7 +41,7 @@ def drive(daemon, work):
                 anyio.create_task_group() as tasks,
             ):
 
-                async def serve():
+                async def serve() -> None:
                     await server.run(
                         server_read,
                         server_write,
@@ -64,7 +65,7 @@ def text_of(result) -> str:
     return "".join(part.text for part in result.content if isinstance(part, types.TextContent))
 
 
-def test_every_registered_op_is_callable_as_a_tool(daemon):
+def test_every_registered_op_is_callable_as_a_tool(daemon: Daemon) -> None:
     """An op added later has to become agent-callable without editing the adapter.
 
     The generated list is the only thing that makes that true.
@@ -75,7 +76,7 @@ def test_every_registered_op_is_callable_as_a_tool(daemon):
     assert "render_view" in names
 
 
-def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon):
+def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon: Daemon) -> None:
     """A generated tool hides `type` and `id`, which an agent should not set.
 
     `type` is fixed by the tool name, and an agent inventing unique ids across a long session
@@ -88,7 +89,7 @@ def test_a_generated_tool_hides_the_fields_an_agent_should_not_set(daemon):
     assert "base_revision" in fillet.input_schema["properties"]
 
 
-def test_every_op_tool_describes_what_the_op_does(daemon):
+def test_every_op_tool_describes_what_the_op_does(daemon: Daemon) -> None:
     """Every tool has a description, taken from its schema.
 
     The descriptions came from the apply docstrings once, and add_boolean opened "Operands are
@@ -101,8 +102,8 @@ def test_every_op_tool_describes_what_the_op_does(daemon):
             assert tool.description == REGISTRY[tool.name[len("add_") :]].schema["description"]
 
 
-def test_adding_a_feature_names_it_and_reports_the_build(daemon):
-    async def work(session):
+def test_adding_a_feature_names_it_and_reports_the_build(daemon: Daemon) -> None:
+    async def work(session: ClientSession):
         return await session.call_tool(
             "add_fillet",
             {"base": "e1", "radius": 3, "edges": {"select": [{"op": "edges"}]}},
@@ -116,14 +117,14 @@ def test_adding_a_feature_names_it_and_reports_the_build(daemon):
     assert built["built"]["volume"] < 12000.0
 
 
-def test_render_view_returns_the_image_itself(daemon):
+def test_render_view_returns_the_image_itself(daemon: Daemon) -> None:
     """render_view returns the image itself, not a path.
 
     A path would be a file the agent may have no tool to read, and an agent that cannot see its
     work reports a part it has never looked at.
     """
 
-    async def work(session):
+    async def work(session: ClientSession):
         return await session.call_tool(
             "render_view", {"camera": "iso", "width": 200, "height": 160}
         )
@@ -135,14 +136,14 @@ def test_render_view_returns_the_image_itself(daemon):
     assert json.loads(text_of(result))["width"] == 200
 
 
-def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon):
+def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon: Daemon) -> None:
     """A stale revision is the agent's to fix.
 
     Raising it out of the tool call loses the daemon's payload, which is the only
     thing that lets it rebase.
     """
 
-    async def work(session):
+    async def work(session: ClientSession):
         await session.call_tool("set_parameter", {"name": "width", "value": 40})
         return await session.call_tool(
             "add_sketch",
@@ -157,8 +158,8 @@ def test_a_refused_edit_comes_back_as_content_not_an_exception(daemon):
     assert payload["data"]["document"]["parameters"] == {"width": 40}
 
 
-def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon):
-    async def work(session):
+def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon: Daemon) -> None:
+    async def work(session: ClientSession):
         return await session.call_tool("add_extrude", {"profile": "nope", "distance": 10})
 
     result = drive(daemon, work)
@@ -166,8 +167,8 @@ def test_a_feature_the_engine_rejects_is_reported_not_raised(daemon):
     assert "nope" in text_of(result)
 
 
-def test_the_document_is_untouched_by_a_preview(daemon, client):
-    async def work(session):
+def test_the_document_is_untouched_by_a_preview(daemon: Daemon, client: Client) -> None:
+    async def work(session: ClientSession):
         return await session.call_tool(
             "preview_feature",
             {
@@ -189,8 +190,8 @@ def test_the_document_is_untouched_by_a_preview(daemon, client):
     ]
 
 
-def test_an_agent_can_read_the_selection_and_highlight_it(daemon):
-    async def work(session):
+def test_an_agent_can_read_the_selection_and_highlight_it(daemon: Daemon) -> None:
+    async def work(session: ClientSession):
         picked = await session.call_tool("get_selection", {})
         shown = await session.call_tool("highlight", {"handles": ["f0"]})
         return picked, shown
@@ -203,7 +204,7 @@ def test_an_agent_can_read_the_selection_and_highlight_it(daemon):
     assert json.loads(text_of(shown))["handles"] == ["f0"]
 
 
-def test_the_client_finds_the_app_socket_and_follows_it_to_a_new_one(daemon):
+def test_the_client_finds_the_app_socket_and_follows_it_to_a_new_one(daemon: Daemon) -> None:
     # A dead app leaves a file that refuses connections, and it is the newest.
     # A socket path over about 100 characters cannot be connected, and pytest's
     # tmp_path is longer.
@@ -212,11 +213,12 @@ def test_the_client_finds_the_app_socket_and_follows_it_to_a_new_one(daemon):
     live.symlink_to(daemon.socket_path)
     (tmp_path / "sprocket-1.sock").touch()
 
-    client = LazyClient(search_folder=tmp_path)
+    client: Payload = LazyClient(search_folder=tmp_path)
     assert client.call("ping")["ok"]
-    assert client._client.socket_path == live
+    # Which socket it reached shows only on the private client.
+    assert client._client.socket_path == live  # noqa: SLF001
 
     # The app quits and a new one starts: the next call reconnects.
-    client._client._socket.close()
+    client._client._socket.close()  # noqa: SLF001
     assert client.call("ping")["ok"]
     client.close()

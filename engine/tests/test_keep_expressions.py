@@ -4,15 +4,15 @@ The stored "=param" fields it did not change must stay expressions.
 """
 
 import copy
+from pathlib import Path
 
 import pytest
-from conftest import running
+from conftest import Client, Payload, running
 
 from sprocket_engine.document import Document, resolve_value
-from sprocket_engine.rpc import Client
 
-PARAMETERS = {"pcb_l": 40, "pcb_w": 20, "r": 3}
-SKETCH = {
+PARAMETERS: Payload = {"pcb_l": 40, "pcb_w": 20, "r": 3}
+SKETCH: Payload = {
     "id": "s",
     "type": "sketch",
     "plane": "XY",
@@ -33,17 +33,21 @@ SKETCH = {
 
 def viewer_save(document, move_circle_to):
     """What the viewer sends: the whole sketch as numbers, with one point moved."""
-    numbers = resolve_value(copy.deepcopy(document.features[0]), document.resolved_parameters())
+    numbers: Payload = resolve_value(
+        copy.deepcopy(document.features[0]), document.resolved_parameters()
+    )
+    assert numbers is not None
     numbers["entities"][4]["c"] = move_circle_to
     return numbers
 
 
-def test_a_viewer_edit_keeps_the_expressions_it_did_not_change():
+def test_a_viewer_edit_keeps_the_expressions_it_did_not_change() -> None:
     document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     document.apply_edits(
         [{"op": "update", "feature": viewer_save(document, [25, 10])}], None, "viewer"
     )
-    stored = document.features[0]
+    stored: Payload = document.features[0]
+    assert stored is not None
     assert stored["entities"][0]["p1"] == ["=pcb_l", 0]
     assert stored["entities"][2]["p0"] == ["=pcb_l", "=pcb_w"]
     assert stored["entities"][4]["r"] == "=r"
@@ -55,18 +59,19 @@ def test_a_viewer_edit_keeps_the_expressions_it_did_not_change():
     ]
 
 
-def test_the_untouched_fields_still_follow_a_parameter_change():
+def test_the_untouched_fields_still_follow_a_parameter_change() -> None:
     document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     document.apply_edits(
         [{"op": "update", "feature": viewer_save(document, [25, 10])}], None, "viewer"
     )
     document.apply_edits([{"op": "set_parameter", "name": "pcb_l", "value": 50}], None, "agent")
-    resolved = document.for_replay()["features"][0]
+    resolved: Payload = document.for_replay()["features"][0]
+    assert resolved is not None
     assert resolved["entities"][0]["p1"] == [50, 0]
     assert resolved["entities"][4]["c"] == [25, 10]
 
 
-def test_the_daemon_reply_names_the_replaced_link(tmp_path):
+def test_the_daemon_reply_names_the_replaced_link(tmp_path: Path) -> None:
     with (
         running(
             {"features": [copy.deepcopy(SKETCH)], "parameters": PARAMETERS}, tmp_path
@@ -85,9 +90,9 @@ def test_the_daemon_reply_names_the_replaced_link(tmp_path):
         ]
 
 
-def test_an_engine_solved_sketch_edit_keeps_expressions_too():
+def test_an_engine_solved_sketch_edit_keeps_expressions_too() -> None:
     pytest.importorskip("planegcs")
-    document = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
+    document: Payload = Document([copy.deepcopy(SKETCH)], parameters=PARAMETERS)
     edit = {
         "op": "edit_sketch",
         "id": "s",
@@ -96,7 +101,8 @@ def test_an_engine_solved_sketch_edit_keeps_expressions_too():
         "changes": {"r": 4},
     }
     document.apply_edits([edit], None, "agent")
-    stored = document.features[0]
+    stored: Payload = document.features[0]
+    assert stored is not None
     assert stored["entities"][0]["p1"] == ["=pcb_l", 0]
     assert stored["constraints"][2]["value"] == "=r"
     assert stored["entities"][4]["r"] == "=r"  # the radius constraint solved it back to 3

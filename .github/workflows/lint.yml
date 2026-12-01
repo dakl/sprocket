@@ -48,6 +48,9 @@ jobs:
       - name: tsc e2e
         if: ${{ !cancelled() }}
         run: npx tsc -p e2e
+      - name: tsc viewer tests
+        if: ${{ !cancelled() }}
+        run: npx tsc -p viewer/test
 
   app:
     runs-on: macos-15

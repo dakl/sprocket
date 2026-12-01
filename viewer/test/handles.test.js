@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { must } = require("./support.js");
 const {
   axisParameter,
   angleAbout,
@@ -21,6 +22,7 @@ test("axisParameter finds where a ray passes the axis closest", () => {
   // The axis need not start at the origin, and the ray may miss it.
   close(axisParameter([3, 10, 7], [0, -1, 0], [0, 0, 2], [0, 0, 1]), 5);
   // A slanted ray: the closest point on the axis is still found.
+  /** @type {Vec3} */
   const slant = [0, -Math.SQRT1_2, -Math.SQRT1_2];
   close(axisParameter([0, 10, 10], slant, [0, 0, 0], [0, 0, 1]), 0);
 });
@@ -30,7 +32,9 @@ test("axisParameter gives null when the ray runs along the axis", () => {
 });
 
 test("angleAbout counts right-handed from the reference", () => {
+  /** @type {Vec3} */
   const axis = [0, 0, 1];
+  /** @type {Vec3} */
   const reference = [1, 0, 0];
   close(angleAbout([5, 0, 3], [0, 0, 0], axis, reference), 0);
   close(angleAbout([0, 5, 0], [0, 0, 0], axis, reference), 90);
@@ -67,11 +71,13 @@ test("format shows at most two decimals and the unit", () => {
 });
 
 test("anyPerpendicular is a unit vector square to the axis", () => {
-  for (const axis of [
+  /** @type {Vec3[]} */
+  const axes = [
     [0, 0, 1],
     [1, 0, 0],
     [0.6, 0.8, 0],
-  ]) {
+  ];
+  for (const axis of axes) {
     const perpendicular = anyPerpendicular(axis);
     close(Math.hypot(...perpendicular), 1);
     close(perpendicular[0] * axis[0] + perpendicular[1] * axis[1] + perpendicular[2] * axis[2], 0);
@@ -81,7 +87,7 @@ test("anyPerpendicular is a unit vector square to the axis", () => {
 test("arcPoints runs from the reference to the angle", () => {
   const points = arcPoints(90);
   assert.deepEqual(points[0], [1, 0, 0]);
-  close(points.at(-1)[0], 0);
-  close(points.at(-1)[1], 1);
+  close(must(points.at(-1))[0], 0);
+  close(must(points.at(-1))[1], 1);
   assert.equal(points.length, 19);
 });

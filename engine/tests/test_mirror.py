@@ -1,11 +1,12 @@
 """The mirror op: a solid reflected about a plane and combined."""
 
 import pytest
+from conftest import Payload
 
 from sprocket_engine.document import Document
 from sprocket_engine.replay import replay
 
-PLATE = [
+PLATE: Payload = [
     {
         "id": "ps",
         "type": "sketch",
@@ -14,7 +15,7 @@ PLATE = [
     },
     {"id": "plate", "type": "extrude", "profile": "ps", "distance": 3},
 ]
-PEG = [
+PEG: Payload = [
     {
         "id": "gs",
         "type": "sketch",
@@ -29,9 +30,9 @@ def build(features):
     return replay(Document(features).for_replay(), return_context=True)
 
 
-def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_body_goes():
+def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_body_goes() -> None:
     _part, ctx = build(PLATE + PEG + [{"id": "m", "type": "mirror", "tool": "peg", "plane": "YZ"}])
-    assert [body["id"] for body in ctx.bodies] == ["plate", "m"]
+    assert [body.id for body in ctx.bodies] == ["plate", "m"]
     pegs = ctx.results["m"]
     assert len(pegs.solids()) == 2
     assert pegs.volume == pytest.approx(16)
@@ -39,7 +40,7 @@ def test_without_a_base_the_original_and_its_mirror_are_a_new_body_and_the_tool_
     assert pytest.approx((-6, 6)) == (box.min.X, box.max.X)
 
 
-def test_a_face_plane_mirrors_about_that_face():
+def test_a_face_plane_mirrors_about_that_face() -> None:
     """The plate's +X face is at x = 20, so a peg at x = 5 lands at x = 35."""
     face = {
         "select": [{"op": "faces"}, {"op": "at_end", "axis": "X", "end": "max"}],
@@ -61,7 +62,7 @@ def test_a_face_plane_mirrors_about_that_face():
     assert pytest.approx((4, 36)) == (box.min.X, box.max.X)
 
 
-def test_cut_removes_the_original_and_the_mirror_from_the_base():
+def test_cut_removes_the_original_and_the_mirror_from_the_base() -> None:
     hole_s = {
         "id": "hs",
         "type": "sketch",
@@ -92,11 +93,12 @@ def test_cut_removes_the_original_and_the_mirror_from_the_base():
             },
         ]
     )
+    assert part is not None
     assert part.volume == pytest.approx(40 * 10 * 3 - 2 * 3.141592653589793 * 3, rel=1e-6)
-    assert [body["id"] for body in ctx.bodies] == ["wide"]
+    assert [body.id for body in ctx.bodies] == ["wide"]
 
 
-def test_the_mirror_plane_feature_is_a_reference_that_cannot_be_deleted():
+def test_the_mirror_plane_feature_is_a_reference_that_cannot_be_deleted() -> None:
     from sprocket_engine.document import DocumentError
 
     face = {

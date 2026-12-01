@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "module": "commonjs",
+    "types": ["node"],
+    "typeRoots": ["../../node_modules/@types"],
+    // Tests build sketches as literals and read results several levels deep,
+    // and a callback over those gets no type to infer from. Checked like the
+    // engine's tests: a real type error still fails, an untyped parameter does
+    // not. Daniel's call for tests, 2026-11-29.
+    "noImplicitAny": false
+  },
+  "include": ["*.js", "../*.d.ts"]
+}
