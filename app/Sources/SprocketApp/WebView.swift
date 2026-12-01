@@ -298,7 +298,8 @@ final class ViewerSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    static func mimeType(of file: URL) -> String {
+    // Pure, so callers on any actor may use it; the tests call it off the main actor.
+    nonisolated static func mimeType(of file: URL) -> String {
         switch file.pathExtension {
         case "mesh": return "application/octet-stream"
         case "js", "mjs": return "text/javascript"
