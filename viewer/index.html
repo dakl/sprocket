@@ -3104,7 +3104,7 @@
       openMenu(box.left, box.bottom + 6, "Export part as", [
         ...EXPORT_FORMATS.map(([label, format]) => ({ label, action: () => exportPart(format) })),
         { label: "3MF, a file per body", action: () => exportPart("3mf", "body") },
-        bodyGroups().length ? { label: "3MF, a file per group", action: () => exportPart("3mf", "group") } : null,
+        bodyGroups(true).length ? { label: "3MF, a file per group", action: () => exportPart("3mf", "group") } : null,
       ]);
     });
 
@@ -3234,7 +3234,7 @@
     }
 
     function startBodyDrag(event, body, row) {
-      if (event.button !== 0 || body.reference) return;
+      if (event.button !== 0) return;
       bodyDrag = { body, x: event.clientX, y: event.clientY, row, started: false, target: null };
     }
 
@@ -3462,9 +3462,10 @@
         }
         // A body group is a row of its own, where its first body would be, with
         // its bodies and subgroups under it ("Arm/Upper" is Upper inside Arm).
+        // A reference body sits in its group too, still dim and not selectable.
         // Saved groups that hold no body come last. A group's eye hides or shows
-        // every body inside it as one undo step: it shows them when any is
-        // hidden, else hides them.
+        // every body inside it, references included, as one undo step: it shows
+        // them when any is hidden, else hides them.
         const root = { path: "", items: [], nodes: new Map(), bodies: [] };
         const nodeFor = (path) => {
           let node = root;
@@ -3481,7 +3482,7 @@
           return node;
         };
         for (const body of bodies) {
-          const node = body.group && !body.reference ? nodeFor(body.group) : root;
+          const node = body.group ? nodeFor(body.group) : root;
           node.items.push({ body });
         }
         for (const group of documentGroups) nodeFor(group);
@@ -3530,8 +3531,8 @@
           color: body.color,
           onColor: body.reference ? null : (color) => sendCommand({ type: "set_body", id: body.id, color }),
           onContextMenu: (event) => openBodyMenu(event.clientX, event.clientY, body),
-          dragBody: body.reference ? null : body,
-          drop: body.reference ? null : { kind: "body", body },
+          dragBody: body,
+          drop: { kind: "body", body },
         });
       }
 
@@ -4202,10 +4203,11 @@
     }
 
     /// The body groups in the mesh header, in the order their first body comes.
-    /// The groups that hold a body: what a per-group export writes.
-    function bodyGroups() {
+    /// `partsOnly` keeps the groups that hold a part body: what a per-group
+    /// export writes, since references are not exported.
+    function bodyGroups(partsOnly = false) {
       const bodies = (mesh && mesh.geometry.userData.bodies) || [];
-      return [...new Set(bodies.map((body) => body.group).filter(Boolean))];
+      return [...new Set(bodies.filter((body) => !partsOnly || !body.reference).map((body) => body.group).filter(Boolean))];
     }
 
     /// Every group, sorted: the saved ones (which may be empty), the ones a body
@@ -4521,7 +4523,7 @@
         },
         { label: hidden ? "Show" : "Hide", action: () => sendCommand({ type: "set_visibility", id: body.id, visible: hidden }) },
         { label: ghost ? "Draw solid" : "Draw as ghost", action: () => sendCommand({ type: "set_visibility", id: body.id, ghost: !ghost }) },
-        body.reference ? null : { label: body.group ? "Group: " + body.group + "…" : "Group…", action: () => openGroupMenu(x, y, body) },
+        { label: body.group ? "Group: " + body.group + "…" : "Group…", action: () => openGroupMenu(x, y, body) },
       ]);
     }
 
