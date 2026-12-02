@@ -762,6 +762,117 @@ test("dragging body rows makes a group, moves a body out of it, and each drop is
   await expect(row("f2")).toHaveClass(SELECTED, SLOW);
 });
 
+/** Opens the box fixture with a reference to a 10 x 10 board written beside it. */
+async function openWithReference(page, request) {
+  const { path: file } = await rpc(request, "get_document");
+  const board = {
+    features: [
+      {
+        id: "s",
+        type: "sketch",
+        plane: { name: "XY", offset: 20 },
+        rect: { width: 10, height: 10 },
+      },
+      { id: "b", type: "extrude", profile: "s", distance: 2 },
+    ],
+  };
+  fs.writeFileSync(path.join(path.dirname(file), "board.sprocket"), JSON.stringify(board));
+  await resetDocument(request, {
+    features: [...fixture.features, { id: "ref", type: "reference", file: "board.sprocket" }],
+    rollback_index: 3,
+  });
+  await page.waitForFunction(() => globalThis.__tcad.bodies.some((body) => body.reference));
+  return (await bodiesOf(request)).find((body) => body.reference);
+}
+
+/** The row of a reference body, labelled with its name and "(reference)". */
+const referenceRowOf = (page, reference) =>
+  page
+    .locator(".browser-row")
+    .filter({ has: page.locator(".browser-label", { hasText: `${reference.name} (reference)` }) });
+
+/** The reference's row sits one level under Board, beside f2, right after the group row. */
+async function referenceSitsInBoard(page, reference) {
+  const groupRow = rowLabelled(page, "Board");
+  const referenceRow = referenceRowOf(page, reference);
+  const indent = async (locator) =>
+    Number.parseFloat(await locator.evaluate((row) => row.style.paddingLeft));
+  await expect(groupRow).toHaveCount(1, SLOW);
+  await expect(referenceRow).toHaveCSS("padding-left", `${6 + 3 * 14}px`, SLOW);
+  expect(await indent(referenceRow)).toBe(await indent(rowLabelled(page, "f2")));
+  expect(await indent(referenceRow)).toBeGreaterThan(await indent(groupRow));
+  const labels = await page.locator(".browser-row .browser-label").allTextContents();
+  const at = labels.indexOf("Board");
+  expect(labels.slice(at, at + 3).sort()).toEqual(
+    ["Board", "f2", `${reference.name} (reference)`].sort(),
+  );
+  // A click on it still selects nothing.
+  await referenceRow.locator(".browser-label").click();
+  await expect(referenceRow).not.toHaveClass(SELECTED);
+}
+
+/** Board's eye hides the reference with the part, and one undo shows both. */
+async function boardEyeCoversReference(page, request, reference) {
+  const visibleOf = async (id) => (await bodiesOf(request)).find((body) => body.id === id).visible;
+  await settled(page);
+  await rowLabelled(page, "Board").locator(".browser-eye").click();
+  await expect.poll(() => visibleOf(reference.id), SLOW).toBe(false);
+  await expect.poll(() => visibleOf("f2"), SLOW).toBe(false);
+  await undoInViewer(page);
+  await expect.poll(() => visibleOf(reference.id), SLOW).toBe(true);
+  await expect.poll(() => visibleOf("f2"), SLOW).toBe(true);
+}
+
+/** Drags the reference's row onto the Bodies row. */
+async function dragReferenceOut(page, reference) {
+  await settled(page);
+  const start = await referenceRowOf(page, reference).locator(".browser-label").boundingBox();
+  const end = await rowLabelled(page, "Bodies").locator(".browser-label").boundingBox();
+  await page.mouse.move(start.x + 10, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 10, start.y + start.height / 2 + 8, { steps: 3 });
+  await page.mouse.move(end.x + 10, end.y + end.height / 2, { steps: 8 });
+  await expect(rowLabelled(page, "Bodies")).toHaveClass(DROP_TARGET, SLOW);
+  await page.mouse.up();
+}
+
+test("a grouped reference body sits in its group, the group's eye covers it, and it drags out", async ({
+  page,
+  request,
+}) => {
+  const reference = await openWithReference(page, request);
+  const groupOf = async () =>
+    (await bodiesOf(request)).find((body) => body.id === reference.id).group;
+  await rpc(request, "apply_edit", {
+    edits: [
+      { op: "set_body", id: "f2", group: "Board" },
+      { op: "set_body", id: reference.id, group: "Board" },
+    ],
+  });
+  await referenceSitsInBoard(page, reference);
+  await boardEyeCoversReference(page, request, reference);
+
+  // A reference dragged to the Bodies row leaves its group, like a part body.
+  await dragReferenceOut(page, reference);
+  await expect.poll(groupOf, SLOW).toBe(null);
+  await expect(referenceRowOf(page, reference)).toHaveCSS("padding-left", `${6 + 2 * 14}px`, SLOW);
+
+  // Its row menu puts it back in Board.
+  await referenceRowOf(page, reference).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Group…" }).click();
+  await page.getByRole("menuitem", { name: "Move to Board" }).click();
+  await expect.poll(groupOf, SLOW).toBe("Board");
+
+  // A group that holds only references has nothing to export.
+  await rpc(request, "set_body", { id: "f2", group: null });
+  await settled(page);
+  await page.locator("#tool-export").click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.__tcad.contextMenu))
+    .toEqual(["STL", "3MF", "STEP", "3MF, a file per body"]);
+  await page.keyboard.press("Escape");
+});
+
 /**
  * Presses New, checks the prefilled parent, and names the group.
  * @param {import("@playwright/test").Page} page
