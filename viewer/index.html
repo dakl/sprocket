@@ -1540,6 +1540,7 @@
           // re-resolved by id instead of dropped, so editing a corner leaves
           // the same sketch selected and its handles up for the next drag.
           browserFeatures = features;
+          hideSketchesAtStart(features);
           measureAsked = ""; // a rebuild changes what the same handles measure
           const selectedSketchID = selectedSketch && selectedSketch.id;
           selectedSketch = null;
@@ -1693,6 +1694,7 @@
       if (modifyTool) cancelModify();
       if (sketchStage) exitSketchMode();
       hiddenSketchIDs.clear();
+      sketchesStartPending = true;
       clearSelection();
     }
 
@@ -3128,6 +3130,31 @@
     let documentParameters = {}; // the document's named parameters, as stored: numbers and "=expressions"
     let documentGroups = []; // the document's saved body groups, the ones that last while empty
 
+    // The Sketches folder's eye is remembered per viewer in localStorage, so a
+    // document with hundreds of sketches opens with them hidden if that is how
+    // the folder was last left. It applies once per document, to the first
+    // features load: a sketch drawn after that stays visible.
+    const SKETCHES_HIDDEN_KEY = "sprocket.sketchesHidden";
+    let sketchesStartPending = true;
+
+    function hideSketchesAtStart(features) {
+      if (!sketchesStartPending) return;
+      sketchesStartPending = false;
+      let hide = false;
+      try {
+        hide = localStorage.getItem(SKETCHES_HIDDEN_KEY) === "1";
+      } catch {}
+      if (!hide) return;
+      features.filter((feature) => feature.type === "sketch").forEach((feature) => hiddenSketchIDs.add(feature.id));
+    }
+
+    function rememberSketchesHidden(hidden) {
+      try {
+        if (hidden) localStorage.setItem(SKETCHES_HIDDEN_KEY, "1");
+        else localStorage.removeItem(SKETCHES_HIDDEN_KEY);
+      } catch {}
+    }
+
     // Three eyes: filled is shown, dashed a ghost (a body drawn translucent),
     // struck through hidden. The filled eye's pupil is a hole, so it reads on
     // any row background.
@@ -3579,6 +3606,7 @@
         visible: visibleSketches().length > 0,
         onToggle: () => {
           const showing = visibleSketches().length > 0;
+          rememberSketchesHidden(showing);
           setSketchesHidden(sketches.map((feature) => feature.id), showing);
         },
       });

@@ -978,6 +978,46 @@ test("the Sketches folder's eye hides every sketch, and a second click shows the
   await expect.poll(sketchEyes).toEqual(["shown", "shown", "shown"]);
 });
 
+test("the viewer opens with sketches hidden when the Sketches folder was left hidden", async ({
+  page,
+  request,
+}) => {
+  const row = (/** @type {string} */ label) =>
+    page
+      .locator(".browser-row")
+      .filter({ has: page.locator(".browser-label", { hasText: new RegExp(`^${label}$`) }) });
+  const open = async () => {
+    await page.reload();
+    await page.waitForFunction(() => globalThis.__tcad && globalThis.__tcad.mesh !== null);
+    await settled(page);
+  };
+  await row("Sketches").locator(".browser-eye").click();
+  await expect(row("f1").locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+
+  await open();
+  await expect(row("f1").locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+
+  // Only the first load hides: a sketch added after it stays visible.
+  const plane = { origin: [0, 0, 20], normal: [0, 0, 1], x_dir: [1, 0, 0] };
+  await rpc(request, "apply_edit", {
+    edits: [
+      { op: "insert", feature: { id: "s2", type: "sketch", plane, rect: { width: 5, height: 5 } } },
+    ],
+  });
+  await expect(row("s2").locator(".browser-eye")).toHaveAttribute("data-display", "shown", SLOW);
+  await expect(row("f1").locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+
+  // Showing them again is remembered too. s2 is shown, so the folder reads
+  // shown and its first click hides all; the second shows all.
+  await row("Sketches").locator(".browser-eye").click();
+  await expect(row("s2").locator(".browser-eye")).toHaveAttribute("data-display", "hidden");
+  await row("Sketches").locator(".browser-eye").click();
+  await expect(row("f1").locator(".browser-eye")).toHaveAttribute("data-display", "shown");
+  await open();
+  await expect(row("f1").locator(".browser-eye")).toHaveAttribute("data-display", "shown");
+  await expect(row("s2").locator(".browser-eye")).toHaveAttribute("data-display", "shown");
+});
+
 test("a body's eye shows, ghosts and hides it, and a hidden ghost is not drawn", async ({
   page,
   request,
